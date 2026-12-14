@@ -15,7 +15,12 @@
       token: "{{ secrets.TAKUMI_GUARD_TOKEN }}",
     },
   ],
-  schedule: ["* 0-8 * * 1"],
+  // 月曜 0-8 時台と土日の終日 (JST)。
+  // platformAutomerge: false のグループは、ci が通った後の実行で Renovate 自身がマージする。
+  // そのマージも予定の中の実行に限られるので、マージまで進む機会を増やすために土日を入れる。
+  schedule: ["* 0-8 * * 1", "* * * * 0,6"],
+  // 既定の true のままだと、開いている PR の branch が予定の外でも更新され、そのたびに CI が動く。
+  updateNotScheduled: false,
   lockFileMaintenance: { enabled: false },
   vulnerabilityAlerts: { minimumGroupSize: 1 },
   semanticCommits: "enabled",
