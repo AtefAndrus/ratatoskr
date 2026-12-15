@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.9.1] - 2026-12-15
+
+
+### Fixed
+
+- 起動の失敗で終了し、壊れた pair と until の時差の + を受け流す (#107)
+
+
 ## [0.9.0] - 2026-12-15
 
 
@@ -351,6 +359,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.9.1]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.10...v0.9.0
 [0.8.10]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.8...v0.8.9
