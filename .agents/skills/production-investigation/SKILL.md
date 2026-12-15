@@ -50,8 +50,8 @@ bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(n
 時刻に使うフィールドは `docs/admin-api.md` の「一覧をさかのぼる」にある。
 
 `/admin/runs`、`until` と `before`、観測の `transactionVerification` は v0.9.0 から使える。
-それより前の版では `/admin/runs` は 404 を返し、`until` と `before` は無視されて毎回最新のページが返るので、さかのぼれたと見なさない。
-その版では、再起動は `/health` の `startedAt` (今のプロセスの分だけ) と観測の時刻の空白から推定し、一覧の範囲外の期間は判断できないと書く。
+それより前のバージョンでは `/admin/runs` は 404 を返し、`until` と `before` は無視されて毎回最新のページが返るので、さかのぼれたと見なさない。
+そのバージョンでは、再起動は `/health` の `startedAt` (今のプロセスの分だけ) と観測の時刻の空白から推定し、一覧の範囲外の期間は判断できないと書く。
 
 コードを根拠に引くときは、`git fetch --tags` のあと `git diff v<version> -- <files>` で動作中の版と作業ツリーを見比べ、差分があればタグの版 (`git show v<version>:<file>`) を引用する。
 
