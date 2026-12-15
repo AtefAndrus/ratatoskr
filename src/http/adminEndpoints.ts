@@ -61,7 +61,8 @@ function readTimePage(url: URL): TimePage | undefined | Response {
   if (raw === null) {
     return url.searchParams.has("before") ? jsonError(400, "before requires until") : undefined;
   }
-  const ms = Date.parse(raw);
+  // クエリの `+` は空白に復号されるので、`+09:00` を手で書くと時差が空白になる。時刻の後ろの空白と時差だけを戻す。
+  const ms = Date.parse(raw.replace(/(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?) (\d{2}:\d{2})$/, "$1+$2"));
   if (Number.isNaN(ms)) return jsonError(400, "Invalid until");
   const before = readBefore(url);
   if (before instanceof Response) return before;

@@ -9,7 +9,7 @@ export interface ProcessRunView {
   stopReason: string | null;
 }
 
-export type ProcessStopReason = "SIGTERM" | "SIGINT" | "uncaughtException";
+export type ProcessStopReason = "SIGTERM" | "SIGINT" | "uncaughtException" | "backgroundTaskFailed";
 
 export class ProcessRunRepository {
   constructor(private readonly db: Database) {}

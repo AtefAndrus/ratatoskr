@@ -45,7 +45,7 @@ DB 読み取り用の子プロセスが起動から終了と出力の読み取�
 | `/admin/observations` | `fetchedAt` | 観測の `id` |
 | `/admin/exchanges` | `occurredAt` | やり取りの `id` |
 
-ある時刻より前から読み始めるには、`until` に ISO 8601 の時刻を渡す。
+ある時刻より前から読み始めるには、`until` に ISO 8601 の時刻を渡す。時差は UTC に換算して `Z` を付けるか、`+` を `%2B` と書く。v0.9.1 からはクエリにそのまま `+09:00` と書いても読む (v0.9.0 では `+` が空白に復号されて `400` になる)。
 次のページでは、前のページの最後の行の時刻を `until`、`id` を `before` に渡し、絞り込み条件も引き継ぐ。
 時刻が `until` より早い行と、時刻が同じで `id` が `before` より小さい行を返す。
 無効な時刻や非負の安全な整数でない ID、`until` を伴わない `before` には `400` を返す。
@@ -58,7 +58,7 @@ DB 読み取り用の子プロセスが起動から終了と出力の読み取�
 `before` には非負の安全な整数を指定する。
 
 `startedAt` は DB を開いた直後に記録し、`lastSeenAt` は起動時と稼働中の 1 分ごとに更新する。
-停止処理で DB を閉じる直前に `stoppedAt` と `stopReason` (`SIGTERM`、`SIGINT`、`uncaughtException`) を記録する。
+停止処理で DB を閉じる直前に `stoppedAt` と `stopReason` (`SIGTERM`、`SIGINT`、`uncaughtException`、受信の監督などが例外で終わったときの `backgroundTaskFailed`) を記録する。
 `stoppedAt` が `null` の行には、稼働中のプロセスのほか、停止を記録できなかったプロセスも含まれる。
 `lastSeenAt` は最後に更新できた時刻であり、配信が止まった時刻を調べるには観測と送信履歴も見る。
 DB を開けなかった起動や、起動行の書き込みに失敗した起動は一覧に出ない。

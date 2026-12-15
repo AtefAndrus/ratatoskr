@@ -253,6 +253,20 @@ describe("X 内部 GraphQL", () => {
     ).toThrow("Bottomカーソルの値が不正");
   });
 
+  test("verification が空の pair は除き、使える pair が無ければ一覧を拒否する", () => {
+    const usable = { verification: Buffer.from([1, 2, 3]).toString("base64"), animationKey: "a" };
+    expect(
+      parseTransactionPairs([
+        { verification: "", animationKey: "b" },
+        usable,
+        { verification: "====", animationKey: "c" },
+      ]),
+    ).toEqual([usable]);
+    expect(() => parseTransactionPairs([{ verification: "", animationKey: "b" }])).toThrow(
+      "使える transaction pair がありません",
+    );
+  });
+
   test("transaction ID を決定的な入力から生成できる", async () => {
     const pair = parseTransactionPairs([
       { verification: Buffer.from([1, 2, 3, 4]).toString("base64"), animationKey: "abc" },

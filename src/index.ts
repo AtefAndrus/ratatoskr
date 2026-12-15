@@ -144,7 +144,7 @@ async function bootstrap(): Promise<void> {
       processRun?.stop(reason);
       db.close();
       logger.info("Shutdown complete");
-      process.exit(0);
+      process.exit();
     });
   };
   process.on("SIGINT", () => {
@@ -161,10 +161,29 @@ async function bootstrap(): Promise<void> {
     shutdown("uncaughtException");
   });
 
-  await background;
+  try {
+    await background;
+  } catch (error) {
+    if (shuttingDown) return;
+    logger.error("Background task failed, shutting down", { error });
+    // 受信の監督などが例外で終わっても、Discord の接続と HTTP サーバーが残ってプロセスは終わらず、
+    // /health が 200 のまま中継だけが止まる。配信の完了を待つ通常の停止処理を通して終了し、コンテナを起動し直させる。
+    process.exitCode = 1;
+    shutdown("backgroundTaskFailed");
+    // 停止処理は背景の処理の終了を期限なしで待つ。SIGTERM なら Kubernetes が猶予の 30 秒の後に強制終了するが、
+    // ここでは誰も止めないので、Discord の 429 の再試行などで待ちが終わらなくても同じ 30 秒で終了する。
+    // 受信の監督は配下の受信ループの終了を待ってから reject するので、その間はここに来ず期限も始まらない。
+    // 失敗を検知した時点を受信の監督から知らせる仕組みまでは足さず、送信が終わるまで終了が遅れる場合を受け入れる。
+    setTimeout(() => {
+      logger.error("Shutdown after background task failure timed out");
+      process.exit(1);
+    }, 30_000).unref();
+  }
 }
 
 bootstrap().catch((error: unknown) => {
   logger.error("ratatoskr failed to start", { error });
-  process.exitCode = 1;
+  // exitCode だけでは、監視のタイマーや起動途中の Discord の接続が残ってプロセスが終わらない。
+  // ここに来るのは停止処理を登録する前の失敗だけなので、待つべき配信は無い。
+  process.exit(1);
 });
