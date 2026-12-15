@@ -1,3 +1,5 @@
+import { logger } from "../utils/logger";
+import { metrics } from "../utils/metrics";
 import {
   generateClientTransactionId,
   parseTransactionPairs,
@@ -89,6 +91,40 @@ export interface ExchangeRecorder {
     responseText: string | null;
     error: string | null;
   }): void;
+}
+
+/**
+ * X が 404 で拒否した transaction pair。辞書には X が受け付けなくなった pair が混ざることがあり、
+ * それを引いた要求だけが失敗し続けるので、設定を取り直して pair 一覧が替わるまで選ばない。
+ * pair 一覧の配列を鍵にするのは、受信アカウントごとのクライアントが同じ設定を共有し、
+ * 1 台が見つけた pair を全員が避けられるようにするため。
+ */
+const rejectedPairs = new WeakMap<readonly TransactionPair[], Set<TransactionPair>>();
+
+function choosePair(pairs: readonly TransactionPair[], random: () => number): TransactionPair {
+  const rejected = rejectedPairs.get(pairs);
+  const candidates =
+    rejected === undefined ? pairs : pairs.filter((candidate) => !rejected.has(candidate));
+  return candidates[Math.floor(random() * candidates.length)]!;
+}
+
+function rejectPair(pairs: readonly TransactionPair[], pair: TransactionPair): void {
+  let rejected = rejectedPairs.get(pairs);
+  if (rejected === undefined) {
+    rejected = new Set();
+    rejectedPairs.set(pairs, rejected);
+  }
+  if (rejected.has(pair)) return;
+  rejected.add(pair);
+  metrics.increment("internal.pair_rejected");
+  // すべての pair が拒否されたなら、404 の原因は pair ではなく query ID の失効などなので、外さずに全部へ戻す。
+  // 外したままにすると選べる pair が無くなり、設定を取り直すまで取得を止めることになる。
+  if (rejected.size >= pairs.length) rejected.clear();
+  logger.warn("Transaction pair rejected", {
+    verification: pair.verification.slice(0, 16),
+    rejected: rejected.size,
+    pairs: pairs.length,
+  });
 }
 
 export class XInternalGraphqlClient {
@@ -188,7 +224,7 @@ export class XInternalGraphqlClient {
     url.searchParams.set("variables", JSON.stringify(input.variables));
     url.searchParams.set("features", JSON.stringify(operation.features));
     url.searchParams.set("fieldToggles", JSON.stringify(input.fieldToggles));
-    const pair = configuration.pairs[Math.floor(this.random() * configuration.pairs.length)]!;
+    const pair = choosePair(configuration.pairs, this.random);
     let transactionId: string | null = null;
     let responseStatus: number | null = null;
     let responseText: string | null = null;
@@ -219,6 +255,7 @@ export class XInternalGraphqlClient {
       rateLimitRemaining = parseIntegerHeader(response.headers.get("x-rate-limit-remaining"));
       rateLimitResetAt = parseResetHeader(response.headers.get("x-rate-limit-reset"));
       if (!response.ok) error = `X内部GraphQL APIがHTTP ${response.status}を返しました`;
+      if (response.status === 404) rejectPair(configuration.pairs, pair);
     } catch (requestFailure) {
       error = errorMessage(requestFailure);
     }

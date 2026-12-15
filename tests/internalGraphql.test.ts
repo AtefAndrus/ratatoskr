@@ -342,6 +342,51 @@ describe("X 内部 GraphQL", () => {
     expect(JSON.parse(requested!.searchParams.get("variables")!)).toMatchObject({ userId: "42" });
   });
 
+  test("404 を返された transaction pair は、同じ設定を使う全クライアントで選ばなくなる", async () => {
+    const used: string[] = [];
+    const fetchImplementation = pairRecordingFetch(used, new Set(["AQID"]));
+    const configuration = pairConfiguration();
+    const first = new XInternalGraphqlClient(
+      { authToken: "a", csrfToken: "c", bearerToken: "b" },
+      async () => configuration,
+      fetchImplementation,
+      () => 0,
+    );
+    const second = new XInternalGraphqlClient(
+      { authToken: "a", csrfToken: "c", bearerToken: "b" },
+      async () => configuration,
+      fetchImplementation,
+      () => 0,
+    );
+    const refreshed = new XInternalGraphqlClient(
+      { authToken: "a", csrfToken: "c", bearerToken: "b" },
+      pairConfiguration(),
+      fetchImplementation,
+      () => 0,
+    );
+
+    expect((await first.fetchUserTweetsAndReplies(target)).responseStatus).toBe(404);
+    expect((await second.fetchUserTweetsAndReplies(target)).responseStatus).toBe(200);
+    expect((await first.fetchTweetResult("1")).responseStatus).toBe(200);
+    expect((await refreshed.fetchUserTweetsAndReplies(target)).responseStatus).toBe(404);
+    expect(used).toEqual(["AQID", "BAUG", "BAUG", "AQID"]);
+  });
+
+  test("すべての pair が 404 を返されたら、どの pair も外さずに選び直す", async () => {
+    const used: string[] = [];
+    const client = new XInternalGraphqlClient(
+      { authToken: "a", csrfToken: "c", bearerToken: "b" },
+      pairConfiguration(),
+      pairRecordingFetch(used, new Set(["AQID", "BAUG"])),
+      () => 0,
+    );
+
+    for (let index = 0; index < 3; index += 1) {
+      expect((await client.fetchUserTweetsAndReplies(target)).responseStatus).toBe(404);
+    }
+    expect(used).toEqual(["AQID", "BAUG", "AQID"]);
+  });
+
   test("クライアントは補完の完了判定に使う投稿枠と判別できないエントリを解析結果から渡す", async () => {
     const responses = [
       [entry("tweet-2", tweet("2", {}))],
@@ -459,4 +504,31 @@ function tweet(
       },
     },
   };
+}
+
+const target = { userId: "42", handle: "example" };
+
+function pairConfiguration() {
+  return {
+    operations: {
+      UserTweetsAndReplies: { queryId: "query", features: {} },
+      TweetResultByRestId: { queryId: "lookup", features: {} },
+    },
+    pairs: [
+      { verification: "AQID", animationKey: "k" },
+      { verification: "BAUG", animationKey: "k" },
+    ],
+  };
+}
+
+/** transaction ID から verification を復元して記録し、`rejected` に含まれるものには 404 を返す。 */
+function pairRecordingFetch(used: string[], rejected: Set<string>): typeof fetch {
+  return (async (_input: string | URL | Request, init?: RequestInit) => {
+    const header = new Headers(init?.headers).get("x-client-transaction-id")!;
+    const bytes = Buffer.from(header, "base64");
+    const plain = [...bytes.subarray(1)].map((byte) => byte ^ bytes[0]!);
+    const verification = Buffer.from(plain.slice(0, plain.length - 21)).toString("base64");
+    used.push(verification);
+    return new Response("{}", { status: rejected.has(verification) ? 404 : 200 });
+  }) as typeof fetch;
 }
