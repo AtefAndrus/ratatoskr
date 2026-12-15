@@ -43,7 +43,9 @@ bun test             # bun:test
 - 認証切れは X が 401/403 を返し続けるだけでプロセスが止まらず、配信だけが静かに落ちる。連続 3 回の失敗で `ADMIN_ALERT_CHANNEL_ID` へ通知する。応答が返らなかった取得は成否のどちらにも数えない (瞬断で誤通知にも取り逃がしにもなるため)。
 - 内部 GraphQL の query ID と feature 一覧は fa0311/TwitterInternalAPIDocument から 6 時間 TTL で取得し、取得失敗時は前回値を使い続ける。
 - transaction ID の素材の pair 辞書 (fa0311/x-client-transaction-pair-dict) には、X が受け付けなくなった pair が混ざることがある。その pair を引いた要求だけが 404 になり (本番では 1 回で最長 18 時間、要求の 3〜6%)、ほかの pair は成功するので、404 を返された pair (転送先の 404 は除く) は辞書を取り直すまで、その操作 (通常取得と補完が使う UserTweetsAndReplies か、投稿照会の TweetResultByRestId) では全受信アカウントで選ばない。ある操作ですべての pair が 404 になったときは、原因は pair ではない (その操作の query ID の失効など) とみなし、その操作で外した pair を戻す。
-- 生応答 (AutoPush フレーム、GraphQL 応答、X との登録応答) は保存する。PoC 実測で GraphQL 応答は 1 件 200KB あるため、`RAW_RETENTION_DAYS` で本文だけ先に落とし、行は `RETENTION_DAYS` まで残す。
+- PoC 実測で GraphQL の生応答は 1 件 200KB あるため、AutoPush や外部とのやり取りも含めて生応答本文を `RAW_RETENTION_DAYS` で先に削除する。
+- 成功した GraphQL 観測は `RETENTION_DAYS`、失敗した観測、Web Push のフレームと通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` で整理する。
+- `process_runs` は監査のためだけの記録なので、書き込みに失敗しても警告を出して中継を続ける。
 - 保持期間の整理は、上限行数ごとの小さなトランザクションに分け、合間にイベントループへ処理を返す。`bun:sqlite` は同期で動くので、1 トランザクションで全行を処理すると、本番 (DB 4.5GB) ではプロセス全体が毎時約 40 秒止まり、起動直後の整理と重なったヘルスチェックが落ちる。本文の整理は時刻の索引を (時刻, id) の順にたどり、たどり終えた位置をプロセス内に持って、2 回目以降は新しく期限を過ぎた行だけを読む。位置を主キーの値だけで持たないのは、最大の id の行が消えると SQLite が id を使い回すためである。
 - `delivery_queue` と `backlog_progress` は送信と補完再開に必要なので保持期限で消さない。送信済みキューと `delivery_claims` も重複排除の根拠として残す。
 - 管理 API の DB 読み取りは、要求ごとに起動する読み取り専用の子プロセスで実行する。同期で動く `bun:sqlite` がメインプロセスのイベントループを止め、ヘルスチェックを遅らせるためである。Bun 1.4.2 の `Worker.terminate()` は実行中の SQLite クエリを止めないため、20 秒の期限で SIGKILL できる子プロセスを使う。メインプロセスあたり同時に 1 子プロセスだけ動かし、実行中の追加要求には `503` と `Retry-After: 5` を返す。

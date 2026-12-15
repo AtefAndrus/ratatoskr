@@ -792,6 +792,7 @@ describe("永続送信キュー", () => {
         maintenance: context.maintenance,
         rawBefore: "2026-09-01T00:00:00.000Z",
         rowsBefore: "2026-09-01T00:00:00.000Z",
+        auditBefore: "2026-09-01T00:00:00.000Z",
         watermarks: new Map(),
       });
       expect(context.deliveries.queueCounts().pending).toBe(1);

@@ -14,8 +14,17 @@ describe("loadConfig", () => {
       internalPollEnabled: true,
       rawRetentionDays: 1,
       retentionDays: 30,
+      auditRetentionDays: 120,
       xWebBearerToken: X_WEB_BEARER_TOKEN,
     });
+  });
+
+  test("監査用の保持日数は 1 日以上の整数で通常の保持日数と独立している", () => {
+    const env = { DISCORD_TOKEN: "t", DISCORD_APPLICATION_ID: "a" };
+    expect(loadConfig({ ...env, AUDIT_RETENTION_DAYS: "1" }).auditRetentionDays).toBe(1);
+    for (const value of ["0", "-1", "1.5", "invalid"]) {
+      expect(() => loadConfig({ ...env, AUDIT_RETENTION_DAYS: value })).toThrow();
+    }
   });
 
   test("真偽値と数値の文字列を解釈する", () => {

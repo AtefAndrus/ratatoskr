@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
 
+import { recentPageSql, type TimePage } from "./recentPage";
+
 export type DeliverySource = "webpush" | "internal_graphql";
 export type DeliveryStatus = "sent" | "failed" | "skipped_duplicate";
 export type DeliveryQueueState = "pending" | "sending" | "failed" | "sent";
@@ -365,20 +367,24 @@ export class DeliveryRepository {
     return row.id;
   }
 
-  listRecent(limit: number, status?: DeliveryStatus): DeliveryView[] {
+  listRecent(limit: number, status?: DeliveryStatus, page?: TimePage): DeliveryView[] {
     return this.db
       .query(
-        `SELECT deliveries.id, deliveries.source, deliveries.source_record_id AS sourceRecordId,
+        recentPageSql(
+          `SELECT deliveries.id AS id, deliveries.source, deliveries.source_record_id AS sourceRecordId,
                 deliveries.route_id AS routeId, routes.channel_id AS channelId,
                 targets.handle AS targetHandle, deliveries.attempted_at AS attemptedAt,
                 deliveries.status, deliveries.discord_message_id AS discordMessageId, deliveries.error
          FROM discord_deliveries AS deliveries
          JOIN routes ON routes.id = deliveries.route_id
          LEFT JOIN watch_targets AS targets ON targets.id = routes.target_id
-         WHERE ($status IS NULL OR deliveries.status = $status)
-         ORDER BY deliveries.id DESC
-         LIMIT $limit`,
+         WHERE ($status IS NULL OR deliveries.status = $status)`,
+          "deliveries.attempted_at",
+          "deliveries.id",
+          "attemptedAt",
+          page,
+        ),
       )
-      .all({ limit, status: status ?? null }) as DeliveryView[];
+      .all({ limit, status: status ?? null, ...page }) as DeliveryView[];
   }
 }

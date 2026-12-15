@@ -88,14 +88,17 @@ X (内部 GraphQL) ◀──適応ポーリング── 受信アカウント �
 | `ADMIN_ALERT_CHANNEL_ID` | No | | 受信アカウントの認証切れを知らせる Discord チャンネル ID。未設定なら通知しない |
 | `INTERNAL_POLL_ENABLED` | No | `true` | 内部 GraphQL による返信補完を行うか |
 | `RAW_RETENTION_DAYS` | No | `1` | 生応答本文を保持する日数 |
-| `RETENTION_DAYS` | No | `30` | 通知・観測・配信の記録行を保持する日数 |
+| `RETENTION_DAYS` | No | `30` | 成功した内部 GraphQL 観測を保持する日数 |
+| `AUDIT_RETENTION_DAYS` | No | `120` | 失敗した観測、Web Push 通知、Discord の送信履歴、外部とのやり取りを保持する日数 |
 | `X_WEB_BEARER_TOKEN` | No | 組み込み値 | X Web クライアントの公開 Bearer |
 
 ## 運用
 
 - **デプロイ**：本番の Kubernetes の定義、永続ボリューム、環境変数、Release からの自動デプロイは [docs/deployment.md](docs/deployment.md) に記載する。
 - **コンテナイメージ**：Release の公開で `ghcr.io/atefandrus/ratatoskr` へ、Release のタグ名とコミットの完全な SHA のタグで公開する。既存タグは上書きせず、`latest` は付けない。package は初回公開時に private で作られるため、初回公開後に所有者が public へ切り替える。詳細は [docs/deployment.md](docs/deployment.md#5-ghcr-へのイメージ公開) に記載する。
-- **運用データ**：X 側の仕様変更を追えるよう、AutoPush の生フレーム、復号済みペイロード、内部 GraphQL の生応答、X との登録やフォローの応答を SQLite に保存する。生応答本文は `RAW_RETENTION_DAYS` を過ぎると本文だけ削除し、行は `RETENTION_DAYS` まで残す。未送信キュー、補完進捗、重複排除の根拠である配信 claim は保持期限で削除しない。
+- X 側の仕様変更を追えるよう、AutoPush の生フレーム、復号済みペイロード、内部 GraphQL の生応答、X との登録やフォローの応答を SQLite に保存する。
+- 生応答本文は `RAW_RETENTION_DAYS` で先に削除し、成功した観測は `RETENTION_DAYS`、失敗した観測と Web Push 通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` まで残す。
+- 配信キュー、補完進捗、重複排除の根拠である配信 claim、プロセスの稼働記録は保持期間の整理の対象外である。
 - **管理 API**：保存したデータは HMAC 認証付きの読み取り専用 API から取得できる。エンドポイントと署名手順は [docs/admin-api.md](docs/admin-api.md) に記載する。
 
 ### 制約

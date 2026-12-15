@@ -13,12 +13,13 @@ X 側の仕様変更を調査するために、保存した生データをその
 | `/admin/logs` | メモリ上の直近ログ (最大 5000 行) | `level`, `lines`, `since` |
 | `/admin/receivers` | 受信アカウント一覧 (秘密情報を含まない) と稼働状態 | |
 | `/admin/targets` | 監視対象と経路の一覧 | |
-| `/admin/notifications` | Web Push の解析結果と復号済みペイロード | `limit`, `kind` (`post`, `other`, `malformed`) |
-| `/admin/deliveries` | Discord 送信の試行履歴 | `limit`, `status` (`sent`, `failed`, `skipped_duplicate`) |
-| `/admin/observations` | 内部 GraphQL の観測メタデータ | `limit`, `target`, `errors=1` |
+| `/admin/notifications` | Web Push の解析結果と復号済みペイロード | `limit`, `until`, `before`, `kind` (`post`, `other`, `malformed`) |
+| `/admin/deliveries` | Discord 送信の試行履歴 | `limit`, `until`, `before`, `status` (`sent`, `failed`, `skipped_duplicate`) |
+| `/admin/observations` | 内部 GraphQL の観測メタデータ | `limit`, `until`, `before`, `target`, `errors=1` |
 | `/admin/observations/<id>` | 観測 1 件の生応答本文と抽出した投稿 | |
 | `/admin/posts/<postId>` | 投稿 1 件の通知、観測、対象の投稿先とその投稿先でのキュー状態 | `limit` (観測の行数) |
-| `/admin/exchanges` | X や参照データ取得元との HTTP やり取り | `limit`, `source` |
+| `/admin/exchanges` | X や参照データ取得元との HTTP やり取り | `limit`, `until`, `before`, `source` |
+| `/admin/runs` | プロセスの起動と停止の記録 | `limit`, `before` |
 
 `limit` は 1 から 1000 で既定は 50 である。
 GET 以外は `405` を返す。
@@ -31,6 +32,51 @@ DB 読み取り用の子プロセスが起動から終了と出力の読み取�
 `/admin/logs` は DB を読まないため、この同時実行制限の対象にならない。
 
 `source` の値は `x_push_registration`、`x_target_notifications`、`x_tweet_lookup` (Web Push で通常投稿と引用を区別するための投稿 1 件の取得)、`x_internal_api_document`、`x_transaction_pairs` である。
+
+### 一覧をさかのぼる
+
+4 つの一覧は、表の時刻の降順で返す。
+時刻が同じ行は `id` の降順で返す。
+
+| パス | 時刻のフィールド | `before` に渡す ID |
+| ---- | ---------------- | ------------------- |
+| `/admin/notifications` | `receivedAt` (元のフレームの受信時刻) | 通知の解析結果の `id` |
+| `/admin/deliveries` | `attemptedAt` | 送信履歴の `id` |
+| `/admin/observations` | `fetchedAt` | 観測の `id` |
+| `/admin/exchanges` | `occurredAt` | やり取りの `id` |
+
+ある時刻より前から読み始めるには、`until` に ISO 8601 の時刻を渡す。
+次のページでは、前のページの最後の行の時刻を `until`、`id` を `before` に渡し、絞り込み条件も引き継ぐ。
+時刻が `until` より早い行と、時刻が同じで `id` が `before` より小さい行を返す。
+無効な時刻や非負の安全な整数でない ID、`until` を伴わない `before` には `400` を返す。
+ページを読む間に、読み終えた範囲に行が保存されたり、次のページを取る前に保持期間の整理で行が消えたりすると、その行は読めない。
+
+### プロセスの稼働記録
+
+`/admin/runs` は `{ runs: [{ id, startedAt, version, lastSeenAt, stoppedAt, stopReason }] }` を `id` の降順で返す。
+次のページを読むには、前のページの最後の `id` を `before` に渡す。
+`before` には非負の安全な整数を指定する。
+
+`startedAt` は DB を開いた直後に記録し、`lastSeenAt` は起動時と稼働中の 1 分ごとに更新する。
+停止処理で DB を閉じる直前に `stoppedAt` と `stopReason` (`SIGTERM`、`SIGINT`、`uncaughtException`) を記録する。
+`stoppedAt` が `null` の行には、稼働中のプロセスのほか、停止を記録できなかったプロセスも含まれる。
+`lastSeenAt` は最後に更新できた時刻であり、配信が止まった時刻を調べるには観測と送信履歴も見る。
+DB を開けなかった起動や、起動行の書き込みに失敗した起動は一覧に出ない。
+
+### 観測に使った transaction pair
+
+`/admin/observations` の `transactionVerification` は、要求に使った transaction pair の verification の先頭 16 文字である。
+復元できない行は `null` を返す。
+同じ verification を持つ pair はこの値から区別できない。
+
+### 記録の保持期間
+
+`AUDIT_RETENTION_DAYS` (既定 120 日) は、失敗した観測、Web Push のフレームと通知、Discord の送信履歴、外部とのやり取りに適用する。
+観測は、取得や解析のエラーがあるか、HTTP 応答が無いか、応答が 200 以外なら失敗として扱う。
+成功した観測とそれに属する投稿明細は `RETENTION_DAYS` (既定 30 日) で整理する。
+生応答本文は `RAW_RETENTION_DAYS` (既定 1 日) で先に削除する。
+`process_runs` は保持期間の整理の対象外である。
+受信アカウントの削除で観測と通知が、投稿先の削除で送信履歴が一緒に消える。
 
 ## 認証
 
@@ -63,7 +109,9 @@ export ADMIN_BASE_URL=https://bot.example.com   # 既定は http://localhost:300
 bun run cli admin /admin/metrics | jq .
 bun run cli admin /admin/backlog | jq .
 bun run cli admin /admin/observations "errors=1&limit=20" | jq .
+bun run cli admin /admin/observations "errors=1&limit=20&until=2026-09-05T00:00:00.000Z&before=123" | jq .
 bun run cli admin /admin/observations/123 | jq -r .responseText | head -c 2000
+bun run cli admin /admin/runs | jq .
 bun run cli admin /admin/logs "level=warn&lines=100"
 ```
 
@@ -83,6 +131,8 @@ bun run cli admin /admin/logs "level=warn&lines=100"
 
 | 問い | 見る場所 | 読み方 |
 | ---- | -------- | ------ |
+| プロセスがいつ再起動したか | `/admin/runs` | 新しい起動の `startedAt` と、その前の行の `stoppedAt` または `lastSeenAt` で時刻を絞る |
+| 特定の transaction pair に取得失敗が偏っているか | `/admin/observations` の `transactionVerification`、`responseStatus`、`error`、`parseError` | verification ごとに成否を集計する。成功した観測の保持期限を過ぎた期間は、残った失敗の件数から偏りを調べる |
 | ある投稿が届かなかった、または遅れた理由 | `/admin/posts/<postId>` | 下の「投稿 1 件をたどる」を参照する |
 | 停止中投稿の補完がどこまで進んだか | `/admin/backlog` の `progress` | `state` が `pending` なら `nextCursor` から再開する。`lastStopReason` は直近ページの保存、429などの取得失敗、既知投稿との重なり、Bottomカーソルの欠落、カーソル循環、固定投稿以外の投稿枠も判別できないエントリも無いページ (`timeline_exhausted`)、投稿枠がすべて `notBefore` より古いページ (`not_before_reached`)、400 ページの上限 (`page_limit_reached`) のいずれで止まったかを示す。`page_limit_reached` では、それより先のページにある停止中の投稿は補完されない。X の応答が変わって終端を判定できなくなった可能性があるので、`/admin/observations/<id>` で直近の補完ページの生応答を確かめる |
 | Discord送信が滞留しているか | `/admin/backlog` の `queue` | `pending` は未送信、`sending` は送信中、`failed` は直近の送信に失敗して再試行を待つ件数である。送信中にプロセスが停止した行は次回起動時に `pending` へ戻る |

@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
 
+import { recentPageSql, type TimePage } from "./recentPage";
+
 export interface NewExchange {
   source: string;
   receiverId: number | null;
@@ -36,17 +38,21 @@ export class ExchangeRepository {
     return row.id;
   }
 
-  listRecent(limit: number, source?: string): ExchangeView[] {
+  listRecent(limit: number, source?: string, page?: TimePage): ExchangeView[] {
     return this.db
       .query(
-        `SELECT id, source, receiver_id AS receiverId, occurred_at AS occurredAt, method, url,
+        recentPageSql(
+          `SELECT id, source, receiver_id AS receiverId, occurred_at AS occurredAt, method, url,
                 request_summary_json AS requestSummaryJson, response_status AS responseStatus,
                 response_text AS responseText, error
          FROM external_exchanges
-         WHERE ($source IS NULL OR source = $source)
-         ORDER BY id DESC
-         LIMIT $limit`,
+         WHERE ($source IS NULL OR source = $source)`,
+          "occurred_at",
+          "id",
+          "occurredAt",
+          page,
+        ),
       )
-      .all({ limit, source: source ?? null }) as ExchangeView[];
+      .all({ limit, source: source ?? null, ...page }) as ExchangeView[];
   }
 }

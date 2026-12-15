@@ -6,6 +6,7 @@ import type { ExchangeRepository } from "../db/repositories/exchanges";
 import type { InternalGraphqlRepository } from "../db/repositories/internalGraphql";
 import type { MaintenanceRepository } from "../db/repositories/maintenance";
 import type { NotificationRepository } from "../db/repositories/notifications";
+import type { ProcessRunRepository } from "../db/repositories/processRuns";
 import type { ReceiverRepository } from "../db/repositories/receivers";
 import type { RouteRepository } from "../db/repositories/routes";
 import type { TargetRepository } from "../db/repositories/targets";
@@ -21,29 +22,46 @@ export interface AdminReadRepositories {
   observations: InternalGraphqlRepository;
   exchanges: ExchangeRepository;
   maintenance: MaintenanceRepository;
+  processRuns: ProcessRunRepository;
 }
 
 const limitSchema = z.number().int().min(1).max(1_000);
+const beforeSchema = z.number().int().nonnegative().optional();
+const timePageSchema = z.object({ until: z.string(), before: beforeSchema }).optional();
+
 export const adminReadRequestSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("metrics") }),
   z.object({ op: z.literal("backlog") }),
   z.object({ op: z.literal("receivers") }),
   z.object({ op: z.literal("targets") }),
-  z.object({ op: z.literal("notifications"), limit: limitSchema, kind: z.string().optional() }),
+  z.object({
+    op: z.literal("notifications"),
+    limit: limitSchema,
+    kind: z.string().optional(),
+    page: timePageSchema,
+  }),
   z.object({
     op: z.literal("deliveries"),
     limit: limitSchema,
     status: z.enum(["sent", "failed", "skipped_duplicate"]).optional(),
+    page: timePageSchema,
   }),
   z.object({
     op: z.literal("observations"),
     limit: limitSchema,
     targetHandle: z.string().optional(),
     errorsOnly: z.boolean(),
+    page: timePageSchema,
   }),
   z.object({ op: z.literal("observation"), id: z.number().int().nonnegative() }),
   z.object({ op: z.literal("posts"), postId: z.string().regex(/^\d+$/), limit: limitSchema }),
-  z.object({ op: z.literal("exchanges"), limit: limitSchema, source: z.string().optional() }),
+  z.object({
+    op: z.literal("exchanges"),
+    limit: limitSchema,
+    source: z.string().optional(),
+    page: timePageSchema,
+  }),
+  z.object({ op: z.literal("runs"), limit: limitSchema, before: beforeSchema }),
 ]);
 
 export type AdminReadRequest = z.infer<typeof adminReadRequestSchema>;
@@ -85,18 +103,23 @@ export function executeAdminRead(
       });
     case "notifications":
       return json({
-        notifications: repositories.notifications.listRecent(request.limit, request.kind),
+        notifications: repositories.notifications.listRecent(
+          request.limit,
+          request.kind,
+          request.page,
+        ),
       });
     case "deliveries":
       return json({
-        deliveries: repositories.deliveries.listRecent(request.limit, request.status),
+        deliveries: repositories.deliveries.listRecent(request.limit, request.status, request.page),
       });
     case "observations":
       return json({
-        observations: repositories.observations.listRecent(request.limit, {
-          targetHandle: request.targetHandle,
-          errorsOnly: request.errorsOnly,
-        }),
+        observations: repositories.observations.listRecent(
+          request.limit,
+          { targetHandle: request.targetHandle, errorsOnly: request.errorsOnly },
+          request.page,
+        ),
       });
     case "observation": {
       const observation = repositories.observations.getResponseText(request.id);
@@ -146,7 +169,11 @@ export function executeAdminRead(
       });
     }
     case "exchanges":
-      return json({ exchanges: repositories.exchanges.listRecent(request.limit, request.source) });
+      return json({
+        exchanges: repositories.exchanges.listRecent(request.limit, request.source, request.page),
+      });
+    case "runs":
+      return json({ runs: repositories.processRuns.listRecent(request.limit, request.before) });
   }
   throw new Error("Unsupported admin read operation");
 }

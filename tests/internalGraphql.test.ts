@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
-import { generateClientTransactionId, parseTransactionPairs } from "../src/x/clientTransactionId";
+import {
+  generateClientTransactionId,
+  parseTransactionPairs,
+  recoverTransactionVerification,
+} from "../src/x/clientTransactionId";
 import {
   classifyTweetResult,
   extractTimelinePosts,
@@ -265,6 +269,26 @@ describe("X 内部 GraphQL", () => {
     expect(value).toBe("BwYFBAMXUk4B/9fLjDJNZcuDA0/XlbfnLwQ");
   });
 
+  test("transaction ID からマスク値にかかわらずパディング付きの verification を復元する", async () => {
+    const verification = Buffer.from([1, 2, 3, 4]).toString("base64");
+    for (const mask of [0, 7, 128, 255]) {
+      const id = await generateClientTransactionId(
+        "GET",
+        "/test",
+        { verification, animationKey: "test" },
+        new Date("2026-09-03T00:00:00.000Z"),
+        mask,
+      );
+      expect(recoverTransactionVerification(id)).toBe(verification);
+      expect(recoverTransactionVerification(`${id}!`)).toBeNull();
+      const invalidTrailer = Buffer.from(id, "base64");
+      invalidTrailer[invalidTrailer.length - 1] = mask ^ 4;
+      expect(
+        recoverTransactionVerification(invalidTrailer.toString("base64").replace(/=+$/, "")),
+      ).toBeNull();
+    }
+    expect(recoverTransactionVerification("AA")).toBeNull();
+  });
   test("設定は TTL 内で再取得せず、失敗時は前回値を使う", async () => {
     let calls = 0;
     let fail = false;

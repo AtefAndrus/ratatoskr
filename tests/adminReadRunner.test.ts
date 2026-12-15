@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { openDatabase } from "../src/db";
+import { ProcessRunRepository } from "../src/db/repositories/processRuns";
 import { TargetRepository } from "../src/db/repositories/targets";
 import { createChildProcessAdminReader } from "../src/http/adminReadRunner";
 import { logger } from "../src/utils/logger";
@@ -24,6 +25,9 @@ async function withDatabase(run: () => Promise<void>): Promise<void> {
       handle: "example",
       displayName: "Example",
     });
+    const runs = new ProcessRunRepository(db);
+    runs.start("1.0.0", new Date("2026-09-03T00:00:00.000Z"));
+    runs.start("1.1.0", new Date("2026-09-04T00:00:00.000Z"));
     process.env.DATABASE_PATH = databasePath;
     process.env.DISCORD_TOKEN = "unused";
     process.env.DISCORD_APPLICATION_ID = "unused";
@@ -58,6 +62,25 @@ describe("child process admin reader", () => {
       const result = await createChildProcessAdminReader()({ op: "observation", id: 999 });
       expect(result.status).toBe(404);
       expect(await new Response(result.body).json()).toEqual({ error: "Observation not found" });
+    });
+  });
+
+  test("読み取り専用の子プロセスから稼働記録を id でさかのぼれる", async () => {
+    await withDatabase(async () => {
+      const result = await createChildProcessAdminReader()({ op: "runs", limit: 1, before: 2 });
+      expect(result.status).toBe(200);
+      expect(await new Response(result.body).json()).toEqual({
+        runs: [
+          {
+            id: 1,
+            version: "1.0.0",
+            startedAt: "2026-09-03T00:00:00.000Z",
+            lastSeenAt: "2026-09-03T00:00:00.000Z",
+            stoppedAt: null,
+            stopReason: null,
+          },
+        ],
+      });
     });
   });
 

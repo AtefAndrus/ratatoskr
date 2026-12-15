@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
 
+import { OBSERVATION_ERROR_PREDICATE } from "./internalGraphql";
+
 export interface RetentionResult {
   rawTextCleared: number;
   rowsDeleted: number;
@@ -24,24 +26,28 @@ const COUNTED_TABLES = [
   "external_exchanges",
 ] as const;
 
-/** 本文だけを先に落とす表。`pending` は本文が残っている行の条件。 */
-export interface RawTextTable {
+interface TimedTable {
   table: string;
   timeColumn: string;
+}
+
+/** 本文だけを先に落とす表。`pending` は本文が残っている行の条件。 */
+export interface RawTextTable extends TimedTable {
   clear: string;
   pending: string;
 }
 
-/** 本文の整理でたどり終えた位置。時刻が同じ行は id の順に並べる。 */
-export interface RawTextCursor {
+export interface RetentionCursor {
   time: string;
   id: number;
 }
 
+const OBSERVATIONS = { table: "internal_graphql_observations", timeColumn: "fetched_at" };
+export const OBSERVATION_DELETE_BATCH_SIZE = 200;
+
 export const RAW_TEXT_TABLES: readonly RawTextTable[] = [
   {
-    table: "internal_graphql_observations",
-    timeColumn: "fetched_at",
+    ...OBSERVATIONS,
     clear: "response_text = NULL",
     pending: "response_text IS NOT NULL",
   },
@@ -60,16 +66,22 @@ export const RAW_TEXT_TABLES: readonly RawTextTable[] = [
 ];
 
 /**
- * 行ごと消す表。delivery_claims、delivery_queue、backlog_progress は重複排除と再開の根拠なので含めない。
+ * 監査用の保持期間で行ごと消す表。delivery_claims、delivery_queue、backlog_progress は重複排除と再開の根拠なので含めない。
  * 観測は 1 件に投稿が十数行付いて連鎖削除されるので、1 回に消す件数を小さくする。
  */
-export const EXPIRING_TABLES: readonly { table: string; timeColumn: string; batchSize: number }[] =
-  [
-    { table: "internal_graphql_observations", timeColumn: "fetched_at", batchSize: 200 },
-    { table: "autopush_frames", timeColumn: "received_at", batchSize: 1_000 },
-    { table: "discord_deliveries", timeColumn: "attempted_at", batchSize: 1_000 },
-    { table: "external_exchanges", timeColumn: "occurred_at", batchSize: 1_000 },
-  ];
+export const EXPIRING_AUDIT_TABLES: readonly (TimedTable & {
+  batchSize: number;
+  condition?: string;
+})[] = [
+  {
+    ...OBSERVATIONS,
+    batchSize: OBSERVATION_DELETE_BATCH_SIZE,
+    condition: OBSERVATION_ERROR_PREDICATE,
+  },
+  { table: "autopush_frames", timeColumn: "received_at", batchSize: 1_000 },
+  { table: "discord_deliveries", timeColumn: "attempted_at", batchSize: 1_000 },
+  { table: "external_exchanges", timeColumn: "occurred_at", batchSize: 1_000 },
+];
 
 /**
  * 保持期間に基づく整理。
@@ -91,33 +103,11 @@ export class MaintenanceRepository {
   clearRawTextBatch(
     spec: RawTextTable,
     before: string,
-    after: RawTextCursor | null,
+    after: RetentionCursor | null,
     limit: number,
-  ): { cleared: number; scanned: number; last: RawTextCursor | null } {
+  ): { cleared: number; scanned: number; last: RetentionCursor | null } {
     return this.db.transaction(() => {
-      // 同じ時刻の続きと、それより後の時刻を分けて引く。1 つの条件にまとめると、SQLite は時刻でしか索引を引けず、
-      // 同じ時刻の処理済みの行を毎回たどり直す。
-      const rows = this.db
-        .query(
-          `SELECT id, time FROM (
-             SELECT id, ${spec.timeColumn} AS time FROM ${spec.table}
-             WHERE ${spec.timeColumn} = $afterTime AND id > $afterId AND $afterTime < $before
-             ORDER BY id LIMIT $limit
-           )
-           UNION ALL
-           SELECT id, time FROM (
-             SELECT id, ${spec.timeColumn} AS time FROM ${spec.table}
-             WHERE ${spec.timeColumn} > $afterTime AND ${spec.timeColumn} < $before
-             ORDER BY ${spec.timeColumn}, id LIMIT $limit
-           )
-           ORDER BY time, id LIMIT $limit`,
-        )
-        .all({
-          before,
-          afterTime: after?.time ?? "",
-          afterId: after?.id ?? 0,
-          limit,
-        }) as RawTextCursor[];
+      const rows = this.scanExpiredBatch(spec, before, after, limit);
       if (rows.length === 0) return { cleared: 0, scanned: 0, last: null };
       const ids = JSON.stringify(rows.map((row) => row.id));
       let cleared = this.db
@@ -139,9 +129,59 @@ export class MaintenanceRepository {
     })();
   }
 
+  deleteSuccessfulObservationsBatch(
+    before: string,
+    after: RetentionCursor | null,
+    limit: number,
+  ): { deleted: number; scanned: number; last: RetentionCursor | null } {
+    return this.db.transaction(() => {
+      // 残す失敗行も位置を進める対象にして、各バッチが同じ失敗行を読み直すのを避ける。
+      const rows = this.scanExpiredBatch(OBSERVATIONS, before, after, limit);
+      if (rows.length === 0) return { deleted: 0, scanned: 0, last: null };
+      const deleted = this.db
+        .query(
+          `DELETE FROM internal_graphql_observations
+           WHERE id IN (SELECT value FROM json_each($ids)) AND NOT (${OBSERVATION_ERROR_PREDICATE})
+           RETURNING id`,
+        )
+        .all({ ids: JSON.stringify(rows.map((row) => row.id)) }).length;
+      return { deleted, scanned: rows.length, last: rows.at(-1) ?? null };
+    })();
+  }
+
+  private scanExpiredBatch(
+    spec: TimedTable,
+    before: string,
+    after: RetentionCursor | null,
+    limit: number,
+  ): RetentionCursor[] {
+    // 1 つの条件にまとめると時刻でしか索引を引けず、同じ時刻の処理済みの行を毎回たどり直す。
+    return this.db
+      .query(
+        `SELECT id, time FROM (
+           SELECT id, ${spec.timeColumn} AS time FROM ${spec.table}
+           WHERE ${spec.timeColumn} = $afterTime AND id > $afterId AND $afterTime < $before
+           ORDER BY id LIMIT $limit
+         )
+         UNION ALL
+         SELECT id, time FROM (
+           SELECT id, ${spec.timeColumn} AS time FROM ${spec.table}
+           WHERE ${spec.timeColumn} > $afterTime AND ${spec.timeColumn} < $before
+           ORDER BY ${spec.timeColumn}, id LIMIT $limit
+         )
+         ORDER BY time, id LIMIT $limit`,
+      )
+      .all({
+        before,
+        afterTime: after?.time ?? "",
+        afterId: after?.id ?? 0,
+        limit,
+      }) as RetentionCursor[];
+  }
+
   /** `before` より古い行を古い順に最大 `limit` 行消し、消した行数 (連鎖削除分を除く) を返す。 */
   deleteExpiredBatch(
-    spec: { table: string; timeColumn: string },
+    spec: TimedTable & { condition?: string },
     before: string,
     limit: number,
   ): number {
@@ -150,6 +190,7 @@ export class MaintenanceRepository {
         `DELETE FROM ${spec.table}
          WHERE id IN (
            SELECT id FROM ${spec.table} WHERE ${spec.timeColumn} < $before
+           ${spec.condition === undefined ? "" : `AND (${spec.condition})`}
            ORDER BY ${spec.timeColumn} LIMIT $limit
          )
          RETURNING id`,

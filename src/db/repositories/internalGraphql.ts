@@ -1,5 +1,11 @@
 import type { Database } from "bun:sqlite";
 
+import { recoverTransactionVerification } from "../../x/clientTransactionId";
+import { recentPageSql, type TimePage } from "./recentPage";
+
+export const OBSERVATION_ERROR_PREDICATE =
+  "error IS NOT NULL OR parse_error IS NOT NULL OR response_status IS NULL OR response_status != 200";
+
 /**
  * 受信アカウントと監視対象の組がその投稿を前に観測したかは、まず投稿 ID の索引から新しい順に
  * 観測を、一致の有無にかかわらず最大この件数まで読んで決める。初めて見る投稿は 0 件で終わり、
@@ -90,6 +96,7 @@ export interface ObservationView {
   completedAt: string;
   queryId: string;
   responseStatus: number | null;
+  transactionVerification: string | null;
   hasResponseText: number;
   rateLimitLimit: number | null;
   rateLimitRemaining: number | null;
@@ -233,19 +240,19 @@ export class InternalGraphqlRepository {
   listRecent(
     limit: number,
     filter: { targetHandle?: string; errorsOnly?: boolean } = {},
+    page?: TimePage,
   ): ObservationView[] {
     // 条件をパラメータで切り替える形 ($errorsOnly = 0 OR ...) にしないのは、SQLite が部分索引
-    // internal_graphql_observations_error_idx を使えず、失敗の少ない表を全行読むため。
-    const errorsCondition = filter.errorsOnly
-      ? `AND (observations.error IS NOT NULL OR observations.parse_error IS NOT NULL
-              OR observations.response_status IS NULL OR observations.response_status != 200)`
-      : "";
-    return this.db
+    // を使えず、失敗の少ない表を全行読むため。
+    const errorsCondition = filter.errorsOnly ? `AND (${OBSERVATION_ERROR_PREDICATE})` : "";
+    const rows = this.db
       .query(
-        `SELECT observations.id, observations.receiver_id AS receiverId, receivers.label AS receiverLabel,
+        recentPageSql(
+          `SELECT observations.id AS id, observations.receiver_id AS receiverId, receivers.label AS receiverLabel,
                 observations.target_id AS targetId, targets.handle AS targetHandle,
                 observations.fetched_at AS fetchedAt, observations.completed_at AS completedAt,
                 observations.query_id AS queryId, observations.response_status AS responseStatus,
+                observations.transaction_id AS transactionId,
                 (observations.response_text IS NOT NULL) AS hasResponseText,
                 observations.rate_limit_limit AS rateLimitLimit,
                 observations.rate_limit_remaining AS rateLimitRemaining,
@@ -257,14 +264,27 @@ export class InternalGraphqlRepository {
          JOIN receivers ON receivers.id = observations.receiver_id
          JOIN watch_targets AS targets ON targets.id = observations.target_id
          WHERE ($targetHandle IS NULL OR targets.handle = $targetHandle)
-           ${errorsCondition}
-         ORDER BY observations.id DESC
-         LIMIT $limit`,
+           ${errorsCondition}`,
+          "observations.fetched_at",
+          "observations.id",
+          "fetchedAt",
+          page,
+        ),
       )
       .all({
         limit,
         targetHandle: filter.targetHandle ?? null,
-      }) as ObservationView[];
+        ...page,
+      }) as Array<
+      Omit<ObservationView, "transactionVerification"> & { transactionId: string | null }
+    >;
+    return rows.map(({ transactionId, ...row }) => ({
+      ...row,
+      transactionVerification:
+        transactionId === null
+          ? null
+          : (recoverTransactionVerification(transactionId)?.slice(0, 16) ?? null),
+    }));
   }
 
   getResponseText(id: number): { id: number; responseText: string | null } | null {

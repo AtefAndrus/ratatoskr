@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { applyMigrations, SCHEMA_VERSION } from "../src/db/schema";
-import { applyRetentionInChunks, type RawTextWatermarks } from "../src/maintenance/retention";
+import { applyRetentionInChunks, type RetentionWatermarks } from "../src/maintenance/retention";
 import { addReceiver, addTarget, createTestContext } from "./helpers/database";
 
 describe("receivers", () => {
@@ -234,11 +234,12 @@ describe("observations と保持期間", () => {
       expect(context.observations.listRecent(10, { errorsOnly: true })).toHaveLength(0);
       expect(context.observations.getResponseText(1)?.responseText).toBe('{"data":{}}');
 
-      const watermarks: RawTextWatermarks = new Map();
+      const watermarks: RetentionWatermarks = new Map();
       const result = await applyRetentionInChunks({
         maintenance: context.maintenance,
         rawBefore: "2026-09-03T00:00:30.000Z",
         rowsBefore: "2026-09-01T00:00:00.000Z",
+        auditBefore: "2026-09-01T00:00:00.000Z",
         watermarks,
       });
       // 観測 3 は id が観測 2 より大きいが時刻は古いので、観測 2 より先に本文を落とす
@@ -251,6 +252,7 @@ describe("observations と保持期間", () => {
         maintenance: context.maintenance,
         rawBefore: "2026-09-04T00:00:00.000Z",
         rowsBefore: "2026-09-03T00:00:30.000Z",
+        auditBefore: "2026-09-03T00:00:30.000Z",
         watermarks,
       });
       expect(deleted.rawTextCleared).toBe(1);

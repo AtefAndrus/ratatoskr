@@ -1,20 +1,178 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyRetentionInChunks, type RawTextWatermarks } from "../src/maintenance/retention";
+import { EXPIRING_AUDIT_TABLES } from "../src/db/repositories/maintenance";
+import { applyRetentionInChunks, type RetentionWatermarks } from "../src/maintenance/retention";
 import { addReceiver, addTarget, createTestContext, type TestContext } from "./helpers/database";
 
 describe("保持期間の整理の分割", () => {
+  test("失敗した観測と監査用の記録は監査期限まで残し、成功した観測は通常期限で消す", async () => {
+    const context = createTestContext();
+    try {
+      const receiverId = addReceiver(context);
+      const targetId = addTarget(context);
+      const routeId = context.routes.add({ targetId, guildId: "g", channelId: "c" }).route.id;
+      const expired = "2026-05-01T00:00:00.000Z";
+      const auditBoundary = "2026-07-01T00:00:00.000Z";
+      const recent = "2026-10-01T00:00:00.000Z";
+      for (const time of [expired, auditBoundary, recent]) {
+        seedObservations(context, 1, time, 404);
+        seedObservations(context, 1, time);
+        context.db
+          .query(
+            `INSERT INTO discord_deliveries (source, source_record_id, route_id, attempted_at, status)
+             VALUES ('internal_graphql', 1, ?, ?, 'sent')`,
+          )
+          .run(routeId, time);
+        context.db
+          .query(
+            `INSERT INTO external_exchanges (source, occurred_at, method, url)
+             VALUES ('x_push_registration', ?, 'GET', 'https://example.test')`,
+          )
+          .run(time);
+        const frame = context.db
+          .query(
+            "INSERT INTO autopush_frames (receiver_id, received_at) VALUES (?, ?) RETURNING id",
+          )
+          .get(receiverId, time) as { id: number };
+        context.db
+          .query(
+            `INSERT INTO parsed_notifications (frame_id, parsed_at, parser_version, notification_kind)
+             VALUES (?, ?, '1', 'post')`,
+          )
+          .run(frame.id, time);
+      }
+
+      const result = await applyRetentionInChunks({
+        maintenance: context.maintenance,
+        rawBefore: recent,
+        rowsBefore: "2026-09-01T00:00:00.000Z",
+        auditBefore: auditBoundary,
+        watermarks: new Map(),
+      });
+      expect(result.rowsDeleted).toBe(6);
+      expect(
+        context.observations
+          .listRecent(100)
+          .map(({ fetchedAt, responseStatus }) => [fetchedAt, responseStatus]),
+      ).toEqual([
+        [recent, 200],
+        [recent, 404],
+        [auditBoundary, 404],
+      ]);
+      expect(context.deliveries.listRecent(100).map(({ attemptedAt }) => attemptedAt)).toEqual([
+        recent,
+        auditBoundary,
+      ]);
+      expect(context.notifications.listRecent(100).map(({ receivedAt }) => receivedAt)).toEqual([
+        recent,
+        auditBoundary,
+      ]);
+      expect(context.exchanges.listRecent(100).map(({ occurredAt }) => occurredAt)).toEqual([
+        recent,
+        auditBoundary,
+      ]);
+      expect(context.maintenance.tableCounts()).toMatchObject({
+        autopush_frames: 2,
+        parsed_notifications: 2,
+        internal_graphql_observation_posts: 3,
+      });
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("成功観測の削除は失敗行を越えて進み、次回はたどり終えた位置の続きから読む", async () => {
+    const context = createTestContext();
+    try {
+      const old = "2026-09-01T00:00:00.000Z";
+      const later = "2026-09-02T00:00:00.000Z";
+      seedObservations(context, 201, old, 404);
+      seedObservations(context, 1, old);
+      const watermarks: RetentionWatermarks = new Map();
+      const run = (rowsBefore: string) =>
+        applyRetentionInChunks({
+          maintenance: context.maintenance,
+          rawBefore: old,
+          rowsBefore,
+          auditBefore: old,
+          watermarks,
+          yieldToEventLoop: async () => undefined,
+        });
+
+      expect((await run(later)).rowsDeleted).toBe(1);
+      const olderInsert = "2026-08-31T00:00:00.000Z";
+      seedObservations(context, 1, olderInsert);
+      seedObservations(context, 1, later);
+      expect((await run("2026-09-03T00:00:00.000Z")).rowsDeleted).toBe(1);
+      const successes = context.observations
+        .listRecent(250)
+        .filter(({ responseStatus }) => responseStatus === 200);
+      expect(successes.map(({ fetchedAt }) => fetchedAt)).toEqual([olderInsert]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("監査期限を通常期限より短くしても、成功観測には通常期限を適用する", async () => {
+    const context = createTestContext();
+    try {
+      const retained = "2026-09-02T00:00:00.000Z";
+      seedObservations(context, 1, retained);
+      seedObservations(context, 1, retained, 404);
+      const result = await applyRetentionInChunks({
+        maintenance: context.maintenance,
+        rawBefore: retained,
+        rowsBefore: "2026-09-01T00:00:00.000Z",
+        auditBefore: "2026-09-03T00:00:00.000Z",
+        watermarks: new Map(),
+      });
+      expect(result.rowsDeleted).toBe(1);
+      expect(context.observations.listRecent(10)).toMatchObject([{ responseStatus: 200 }]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("期限切れの失敗観測は失敗時刻の部分索引から選ぶ", () => {
+    const context = createTestContext();
+    try {
+      const query = context.db.query.bind(context.db);
+      const issued: string[] = [];
+      context.db.query = (sql: string) => {
+        issued.push(sql);
+        return query(sql);
+      };
+      const observations = EXPIRING_AUDIT_TABLES.find(
+        ({ table }) => table === "internal_graphql_observations",
+      )!;
+      const before = "2026-09-01T00:00:00.000Z";
+      context.maintenance.deleteExpiredBatch(observations, before, observations.batchSize);
+      const plan = query(`EXPLAIN QUERY PLAN ${issued.at(-1)!}`).all({
+        before,
+        limit: observations.batchSize,
+      }) as Array<{ detail: string }>;
+      expect(
+        plan.some(({ detail }) =>
+          detail.includes("internal_graphql_observations_error_fetched_idx"),
+        ),
+      ).toBe(true);
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("本文の整理を上限行数ごとに分けて処理を返し、次回は前回たどり終えた位置から先だけを見る", async () => {
     const context = createTestContext();
     try {
       seedObservations(context, 2_500, "2026-09-01T00:00:00.000Z");
-      const watermarks: RawTextWatermarks = new Map();
+      const watermarks: RetentionWatermarks = new Map();
       let yields = 0;
       const run = async (rawBefore: string) =>
         await applyRetentionInChunks({
           maintenance: context.maintenance,
           rawBefore,
           rowsBefore: "2026-08-01T00:00:00.000Z",
+          auditBefore: "2026-08-01T00:00:00.000Z",
           watermarks,
           yieldToEventLoop: async () => {
             yields += 1;
@@ -48,12 +206,13 @@ describe("保持期間の整理の分割", () => {
     const context = createTestContext();
     try {
       seedObservations(context, 3, "2026-09-01T00:00:00.000Z");
-      const watermarks: RawTextWatermarks = new Map();
+      const watermarks: RetentionWatermarks = new Map();
       const run = async (rawBefore: string) =>
         await applyRetentionInChunks({
           maintenance: context.maintenance,
           rawBefore,
           rowsBefore: "2026-08-01T00:00:00.000Z",
+          auditBefore: "2026-08-01T00:00:00.000Z",
           watermarks,
           yieldToEventLoop: async () => undefined,
         });
@@ -88,6 +247,7 @@ describe("保持期間の整理の分割", () => {
         maintenance: context.maintenance,
         rawBefore: "2026-09-02T00:00:00.000Z",
         rowsBefore: "2026-08-01T00:00:00.000Z",
+        auditBefore: "2026-08-01T00:00:00.000Z",
         watermarks: new Map(),
         yieldToEventLoop: async () => {
           yields += 1;
@@ -110,6 +270,7 @@ describe("保持期間の整理の分割", () => {
         maintenance: context.maintenance,
         rawBefore: "2026-09-02T00:00:00.000Z",
         rowsBefore: "2026-08-01T00:00:00.000Z",
+        auditBefore: "2026-08-01T00:00:00.000Z",
         watermarks: new Map(),
       });
       events.push("retention done");
@@ -128,6 +289,7 @@ describe("保持期間の整理の分割", () => {
         maintenance: context.maintenance,
         rawBefore: "2026-09-02T00:00:00.000Z",
         rowsBefore: "2026-08-01T00:00:00.000Z",
+        auditBefore: "2026-08-01T00:00:00.000Z",
         watermarks: new Map(),
         yieldToEventLoop: async () => undefined,
       });
@@ -174,6 +336,7 @@ describe("保持期間の整理の分割", () => {
         maintenance: context.maintenance,
         rawBefore: "2026-09-02T00:00:00.000Z",
         rowsBefore: "2026-08-01T00:00:00.000Z",
+        auditBefore: "2026-08-01T00:00:00.000Z",
         watermarks: new Map(),
         yieldToEventLoop: async () => undefined,
       });
@@ -216,6 +379,7 @@ describe("保持期間の整理の分割", () => {
         maintenance: context.maintenance,
         rawBefore: "2026-08-01T00:00:00.000Z",
         rowsBefore: "2026-09-01T00:00:00.000Z",
+        auditBefore: "2026-09-01T00:00:00.000Z",
         watermarks: new Map(),
         yieldToEventLoop: async () => {
           deletes.push(counts());
@@ -235,6 +399,7 @@ describe("保持期間の整理の分割", () => {
         maintenance: context.maintenance,
         rawBefore: "2026-08-01T00:00:00.000Z",
         rowsBefore: "2026-09-01T00:00:00.000Z",
+        auditBefore: "2026-09-01T00:00:00.000Z",
         watermarks: new Map(),
         signal: controller.signal,
         yieldToEventLoop: async () => {
@@ -250,7 +415,12 @@ describe("保持期間の整理の分割", () => {
 });
 
 /** 本文付きの観測と、生 JSON 付きの投稿 1 行ずつを `fetchedAt` の時刻で入れる。 */
-function seedObservations(context: TestContext, count: number, fetchedAt: string): void {
+function seedObservations(
+  context: TestContext,
+  count: number,
+  fetchedAt: string,
+  status = 200,
+): void {
   const receiverId =
     (context.db.query("SELECT id FROM receivers LIMIT 1").get() as { id: number } | null)?.id ??
     addReceiver(context);
@@ -261,7 +431,7 @@ function seedObservations(context: TestContext, count: number, fetchedAt: string
     `INSERT INTO internal_graphql_observations (
        receiver_id, target_id, fetched_at, completed_at, query_id, endpoint,
        variables_json, features_json, response_status, response_text
-     ) VALUES ($receiverId, $targetId, $fetchedAt, $fetchedAt, 'q', 'e', '{}', '{}', 200, '{}')
+     ) VALUES ($receiverId, $targetId, $fetchedAt, $fetchedAt, 'q', 'e', '{}', '{}', $status, '{}')
      RETURNING id`,
   );
   const insertPost = context.db.query(
@@ -271,7 +441,9 @@ function seedObservations(context: TestContext, count: number, fetchedAt: string
   );
   context.db.transaction(() => {
     for (let index = 0; index < count; index += 1) {
-      const { id } = insertObservation.get({ receiverId, targetId, fetchedAt }) as { id: number };
+      const { id } = insertObservation.get({ receiverId, targetId, fetchedAt, status }) as {
+        id: number;
+      };
       insertPost.run({ observationId: id });
     }
   })();

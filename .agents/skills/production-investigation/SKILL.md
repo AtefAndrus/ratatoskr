@@ -35,9 +35,19 @@ bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(n
 ```
 
 `curl -s "<宛先>/health"` は認証なしで、動作中の `version`、HTTP サーバーの起動時刻 `startedAt`、受信アカウントごとの AutoPush の接続と最終通知時刻を返す。
-前回のプロセスの出来事は、`/admin/logs` (メモリ上の直近 5000 行) にも `/admin/metrics` のカウンタにも残っていない。
-通知、観測、送信履歴の行は `RETENTION_DAYS` (既定 30 日) で消え、生応答本文は `RAW_RETENTION_DAYS` (既定 1 日) で消える。
-キュー行、`delivery_claims`、補完の進捗は保持期間では消えない。
+`/admin/logs` (メモリ上の直近 5000 行) と `/admin/metrics` のカウンタは、現在のプロセスの分を返す。
+`/admin/runs` では過去のプロセスの起動時刻、最後に稼働を確認できた時刻、記録できた停止時刻と理由を読める。
+
+再起動の原因を調べるときは、`/admin/runs` の `startedAt` と、前のプロセスの `stoppedAt` または `lastSeenAt` で時刻を絞る。
+その時刻を k8s-cluster-config の履歴にある Talos と Kubernetes の更新、HomeLab の運用ログにある Proxmox ホストの再起動と照合する。
+現存する Pod のコンテナ再起動と終了理由は、k8s-cluster-config の kubeconfig を `--kubeconfig` で指定して `kubectl get pod -n personal` と `kubectl describe pod -n personal <Pod名>` で確認し、kubeconfig の中身は出力しない。
+
+成功した観測は `RETENTION_DAYS` (既定 30 日)、失敗した観測、Web Push のフレームと通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` (既定 120 日) で整理する。
+生応答本文は `RAW_RETENTION_DAYS` (既定 1 日) で先に削除する。
+キュー行、`delivery_claims`、補完の進捗、稼働記録は保持期間の整理の対象外である。
+
+通知、送信履歴、観測、外部とのやり取りの一覧をさかのぼるときは、前のページの最後の行の時刻と `id` を `until` と `before` に渡す。
+時刻に使うフィールドは `docs/admin-api.md` の「一覧をさかのぼる」にある。
 
 コードを根拠に引くときは、`git fetch --tags` のあと `git diff v<version> -- <files>` で動作中の版と作業ツリーを見比べ、差分があればタグの版 (`git show v<version>:<file>`) を引用する。
 
