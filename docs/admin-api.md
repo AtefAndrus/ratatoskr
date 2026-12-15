@@ -58,7 +58,7 @@ DB 読み取り用の子プロセスが起動から終了と出力の読み取�
 `before` には非負の安全な整数を指定する。
 
 `startedAt` は DB を開いた直後に記録し、`lastSeenAt` は起動時と稼働中の 1 分ごとに更新する。
-停止処理で DB を閉じる直前に `stoppedAt` と `stopReason` (`SIGTERM`、`SIGINT`、`uncaughtException`) を記録する。
+停止処理で DB を閉じる直前に `stoppedAt` と `stopReason` (`SIGTERM`、`SIGINT`、`uncaughtException`、受信の監督などが例外で終わったときの `backgroundTaskFailed`) を記録する。
 `stoppedAt` が `null` の行には、稼働中のプロセスのほか、停止を記録できなかったプロセスも含まれる。
 `lastSeenAt` は最後に更新できた時刻であり、配信が止まった時刻を調べるには観測と送信履歴も見る。
 DB を開けなかった起動や、起動行の書き込みに失敗した起動は一覧に出ない。

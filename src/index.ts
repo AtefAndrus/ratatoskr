@@ -144,7 +144,7 @@ async function bootstrap(): Promise<void> {
       processRun?.stop(reason);
       db.close();
       logger.info("Shutdown complete");
-      process.exit(0);
+      process.exit();
     });
   };
   process.on("SIGINT", () => {
@@ -161,12 +161,21 @@ async function bootstrap(): Promise<void> {
     shutdown("uncaughtException");
   });
 
-  await background;
+  try {
+    await background;
+  } catch (error) {
+    if (shuttingDown) return;
+    logger.error("Background task failed, shutting down", { error });
+    // 受信の監督などが例外で終わっても、Discord の接続と HTTP サーバーが残ってプロセスは終わらず、
+    // /health が 200 のまま中継だけが止まる。配信の完了を待つ通常の停止処理を通して終了し、コンテナを起動し直させる。
+    process.exitCode = 1;
+    shutdown("backgroundTaskFailed");
+  }
 }
 
 bootstrap().catch((error: unknown) => {
   logger.error("ratatoskr failed to start", { error });
-  // exitCode だけでは、監視のタイマー、Discord の接続、HTTP サーバーが残ってプロセスが終わらず、
-  // 中継しないまま動き続ける (起動後に受信の監督が例外で終わった場合も同じ)。終了してコンテナを起動し直させる。
+  // exitCode だけでは、監視のタイマーや起動途中の Discord の接続が残ってプロセスが終わらない。
+  // ここに来るのは停止処理を登録する前の失敗だけなので、待つべき配信は無い。
   process.exit(1);
 });
