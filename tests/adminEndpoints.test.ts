@@ -251,7 +251,7 @@ describe("admin endpoints", () => {
     }
   });
 
-  test("until の時差の + をクエリにそのまま書いても、空白に復号されずに同じ時刻として読む", async () => {
+  test("until の時差の + をクエリにそのまま書くと空白に復号されるが、+ に戻して同じ時刻として読む", async () => {
     const requests: AdminReadRequest[] = [];
     const router = createAdminRouter({
       adminApiSecret: SECRET,

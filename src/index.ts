@@ -170,6 +170,12 @@ async function bootstrap(): Promise<void> {
     // /health が 200 のまま中継だけが止まる。配信の完了を待つ通常の停止処理を通して終了し、コンテナを起動し直させる。
     process.exitCode = 1;
     shutdown("backgroundTaskFailed");
+    // 停止処理は背景の処理の終了を期限なしで待つ。SIGTERM なら Kubernetes が猶予の 30 秒の後に強制終了するが、
+    // ここでは誰も止めないので、Discord の 429 の再試行などで待ちが終わらなくても同じ 30 秒で終了する。
+    setTimeout(() => {
+      logger.error("Shutdown after background task failure timed out");
+      process.exit(1);
+    }, 30_000).unref();
   }
 }
 
