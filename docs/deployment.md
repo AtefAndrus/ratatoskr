@@ -13,6 +13,7 @@ ratatoskr は、Release の公開で GHCR (`ghcr.io/atefandrus/ratatoskr`) へ�
 
 イメージは次の前提で作ってある。
 
+- `linux/amd64` だけを公開している。
 - プロセスは UID 1000、GID 1000 で動く。
 - SQLite の置き場は `/app/data` (`DATABASE_PATH` は `/app/data/ratatoskr.db` に設定済み)。
 - `/health` と `/admin/*` は 3000 番ポート (`HEALTH_PORT` の既定値) で待ち受ける。Dockerfile の `HEALTHCHECK` も 3000 番の `/health` を見るので、コンテナの中では `HEALTH_PORT` を変えず、外へ出すポートはポートの転送や Service で変える。
@@ -27,12 +28,13 @@ ratatoskr は、Release の公開で GHCR (`ghcr.io/atefandrus/ratatoskr`) へ�
 ### Docker で動かす
 
 環境変数をファイル (「2. 永続ボリュームと環境変数」) に書き、名前付きボリュームを `/app/data` にマウントする。
+環境変数のファイルは Token と鍵を含むので、リポジトリの checkout の外に置き、所有者だけが読めるようにする。
 名前付きボリュームは初回のマウントでイメージの `/app/data` の所有者を引き継ぐ。
 ホストのディレクトリをマウントするときは、所有者を UID 1000 にしておく。
 
 ```bash
 docker run -d --name ratatoskr --restart unless-stopped \
-  --env-file ratatoskr.env \
+  --env-file /etc/ratatoskr/ratatoskr.env \
   -v ratatoskr-data:/app/data \
   -p 127.0.0.1:3000:3000 \
   ghcr.io/atefandrus/ratatoskr:v<version>@sha256:<digest>
@@ -44,7 +46,7 @@ docker run -d --name ratatoskr --restart unless-stopped \
 
 定義には次を含める。
 
-- `replicas: 1` の StatefulSet (または `strategy: Recreate` の Deployment)。旧 Pod を止めてから新しい Pod を起動するので、更新のたびに短い停止がある。
+- `replicas: 1` の StatefulSet (または `spec.strategy.type: Recreate` の Deployment)。旧 Pod を止めてから新しい Pod を起動するので、更新のたびに短い停止がある。
 - `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` (StorageClass の `reclaimPolicy`) を `Retain` にする。
 - Pod の `securityContext` で `runAsUser: 1000`、`runAsGroup: 1000`、`fsGroup: 1000`。
 - 環境変数を入れた Secret を `envFrom` で読む。
@@ -77,7 +79,8 @@ docker exec -it ratatoskr bun run src/cli.ts receiver:add main
 kubectl exec -it <Pod> -- bun run src/cli.ts receiver:add main
 ```
 
-1 分以内にログへ `AutoPush subscription created` と `Web Push subscription registered with X` が出れば受信を開始している。
+1 分以内にログへ `AutoPush subscription created` と `Web Push subscription registered with X` が出れば、購読の作成と X への登録が済んでいる。
+受信を始めたかは、その後に `/health` の `receivers[].autopushConnected` が `true` になることで確認する。
 続けて Discord サーバーで `/watch add account:<X アカウント名>` を実行し、監視対象を登録する。
 
 ## 4. Release からのデプロイ

@@ -28,11 +28,15 @@ DB を読むエンドポイント (`/admin/logs` 以外) は同時に 1 件し�
 `503` の間は 5 秒おきに叩き直す。先に動いている読み取りは最長 20 秒で終わる。
 
 宛先は、空でない環境変数 `ADMIN_BASE_URL`、`.env.local`、`.env` の順に最初に見つかった値で、どれにも無ければ `http://localhost:3000` になる (`src/config/index.ts` の `loadEnvFile`、`src/http/adminClient.ts`)。
-CLI と同じ読み込みで host だけを出し、報告に書く。
+CLI と同じ読み込みで origin (スキーム、host、ポート) だけを出し、報告に書く。
 
 ```bash
-bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(new URL(process.env.ADMIN_BASE_URL || "http://localhost:3000").host)'
+bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(new URL(process.env.ADMIN_BASE_URL || "http://localhost:3000").origin)'
 ```
+
+最初の要求の前に、リポジトリの直下の `.ops/README.md` (デプロイ先に固有の手順。運用者が置き、git の対象外) を読む。
+読めたら、そこが名指すデプロイ先の宛先と origin が一致することを確かめ、一致しなければ叩かずにユーザーに知らせる。
+読めなければ、報告に「デプロイ先の手順を読めなかった」と書き、origin がデプロイ先かをユーザーに確かめてから叩く。
 
 `curl -s "<宛先>/health"` は認証なしで、動作中の `version`、HTTP サーバーの起動時刻 `startedAt`、受信アカウントごとの AutoPush の接続と最終通知時刻を返す。
 `/admin/logs` (メモリ上の直近 5000 行) と `/admin/metrics` のカウンタは、現在のプロセスの分を返す。
