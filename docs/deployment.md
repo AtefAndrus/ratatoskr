@@ -80,7 +80,8 @@ kubectl exec -it <Pod> -- bun run src/cli.ts receiver:add main
 ```
 
 1 分以内にログへ `AutoPush subscription created` と `Web Push subscription registered with X` が出れば、購読の作成と X への登録が済んでいる。
-受信を始めたかは、その後に `/health` の `receivers[].autopushConnected` が `true` になることで確認する。
+その後に `/health` の `receivers[].autopushConnected` が `true` になれば、Mozilla AutoPush に接続している。
+通知が届くかは、監視対象を登録した後に、その投稿が Discord に届くか、`/admin/notifications` に通知が残るかで確認する。
 続けて Discord サーバーで `/watch add account:<X アカウント名>` を実行し、監視対象を登録する。
 
 ## 4. Release からのデプロイ
