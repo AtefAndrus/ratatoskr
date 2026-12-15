@@ -24,7 +24,8 @@ fi
 prev=$(git describe --tags --abbrev=0) || fail "HEAD から辿れるリリースタグが無い (shallow clone なら git fetch --unshallow する)"
 
 # Renovate が依存を自動でマージした後は手元の node_modules が古く、check が道具の欠落で落ちる
-bun install --frozen-lockfile
+# prepare の lefthook install は git の hook を書き換えるので、依存を入れるだけにとどめる
+bun install --frozen-lockfile --ignore-scripts
 bun run check
 
 bun pm pkg set "version=$version" >/dev/null
