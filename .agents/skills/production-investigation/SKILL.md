@@ -35,9 +35,23 @@ bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(n
 ```
 
 `curl -s "<宛先>/health"` は認証なしで、動作中の `version`、HTTP サーバーの起動時刻 `startedAt`、受信アカウントごとの AutoPush の接続と最終通知時刻を返す。
-前回のプロセスの出来事は、`/admin/logs` (メモリ上の直近 5000 行) にも `/admin/metrics` のカウンタにも残っていない。
-通知、観測、送信履歴の行は `RETENTION_DAYS` (既定 30 日) で消え、生応答本文は `RAW_RETENTION_DAYS` (既定 1 日) で消える。
-キュー行、`delivery_claims`、補完の進捗は保持期間では消えない。
+`/admin/logs` (メモリ上の直近 5000 行) と `/admin/metrics` のカウンタは、現在のプロセスの分を返す。
+`/admin/runs` では過去のプロセスの起動時刻、最後に稼働を確認できた時刻、記録できた停止時刻と理由を読める。
+
+再起動の原因を調べるときは、`/admin/runs` の `startedAt` と、前のプロセスの `stoppedAt` または `lastSeenAt` で時刻を絞る。
+その時刻を k8s-cluster-config の履歴にある Talos と Kubernetes の更新、HomeLab の運用ログにある Proxmox ホストの再起動と照合する。
+現存する Pod のコンテナ再起動と終了理由は、k8s-cluster-config の kubeconfig を `--kubeconfig` で指定して `kubectl get pod -n personal` と `kubectl describe pod -n personal <Pod名>` で確認し、kubeconfig の中身は出力しない。
+
+成功した観測は `RETENTION_DAYS` (既定 30 日)、失敗した観測、Web Push のフレームと通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` (既定 120 日) で整理する。
+生応答本文は `RAW_RETENTION_DAYS` (既定 1 日) で先に削除する。
+キュー行、`delivery_claims`、補完の進捗、稼働記録は保持期間の整理の対象外である。
+
+通知、送信履歴、観測、外部とのやり取りの一覧をさかのぼるときは、前のページの最後の行の時刻と `id` を `until` と `before` に渡す。
+時刻に使うフィールドは `docs/admin-api.md` の「一覧をさかのぼる」にある。
+
+`/admin/runs`、`until` と `before`、観測の `transactionVerification` は v0.9.0 から使える。
+それより前のバージョンでは `/admin/runs` は 404 を返し、`until` と `before` は無視されて毎回最新のページが返るので、さかのぼれたと見なさない。
+そのバージョンでは、再起動は `/health` の `startedAt` (今のプロセスの分だけ) と観測の時刻の空白から推定し、一覧の範囲外の期間は判断できないと書く。
 
 コードを根拠に引くときは、`git fetch --tags` のあと `git diff v<version> -- <files>` で動作中の版と作業ツリーを見比べ、差分があればタグの版 (`git show v<version>:<file>`) を引用する。
 
@@ -59,9 +73,9 @@ URL の `/status/` の後ろの数字を投稿 ID として `bun run cli admin /
 | `queue[].state` が `sent` | 送った | `discordMessageId`、`attempts` の失敗、報告者が見ているチャンネルとの違い |
 | 遅れて届いたという報告 | 拾うのが遅れたか、送るのが遅れた | `postIds[].postedAt`、最初の通知か観測の時刻、`attempts` の最初の試行、`sent` の時刻を並べ、どの区間に時間がかかったかを名指しする |
 | `queue[].state` が `pending`、`sending`、`failed` | 送信の成功が DB に確定していない (Discord が受理したのに応答を受け取れなかった場合もこの形になる) | `attempts` の `error`、`/admin/backlog` の `queue`、`/admin/logs?level=warn` |
-| 監視対象が見ていたのに、その投稿先にキュー行が無い | 投稿先が弾いたことが多い。ほかに、投入の前の追加取得 (種別や画像の判定) を待っている途中か、観測の保存とキューへの投入のあいだでプロセスが止まった場合もこの形になる | 文書の弾く条件を投稿先の設定と 1 つずつ照らし、当たった条件を名指しする。`routes` は今の設定を返すので、投稿の後に設定を変えた可能性があるなら「今の設定では弾く」として候補にとどめる。どれにも当たらなければ、少し後に引き直して変わるかと、観測の時刻の直後に `/health` の `startedAt` が来ていないかを見る |
+| 監視対象が見ていたのに、その投稿先にキュー行が無い | 投稿先が弾いたことが多い。ほかに、投入の前の追加取得 (種別や画像の判定) を待っている途中か、観測の保存とキューへの投入のあいだでプロセスが止まった場合もこの形になる | 文書の弾く条件を投稿先の設定と 1 つずつ照らし、当たった条件を名指しする。`routes` は今の設定を返すので、投稿の後に設定を変えた可能性があるなら「今の設定では弾く」として候補にとどめる。どれにも当たらなければ、少し後に引き直して変わるかと、観測の時刻の直後に `/admin/runs` の `startedAt` が来ていないかを見る |
 | 監視対象が見ていない | どの経路も配信の対象として見ていない | 通知の `targetHandle` が `null` なら監視対象を決められなかった。そうでなければ手順 3 |
-| 二重に届いたという報告 | 投稿先が 2 つあるか、同じ投稿が別の ID でキューに入ったか、再送した | 別の監視対象の投稿先が同じチャンネルを指して両方 `sent` か (リポスト)。リポストなら元投稿の ID で引き直す (リポスト自体の ID からは、元投稿の ID で投入された行が見つからない)。同じ投稿先に `postId` の違う `sent` のキュー行が 2 つあれば、同じ投稿が別の ID で投入された (リポストの通知が自身の ID を持たない場合など)。どの通知や観測から投入されたかは `queue[].source` と `notifications`、`observations` で照らす。1 つだけなら再送を疑う。`attempts` の `failed` の後の `sent` (受理されたのに応答を受け取れなかった送信の再試行) や、`/health` の `startedAt` の前後の送信 (受理後に DB を更新する前の停止) が手がかりになる。ただし Discord への要求を送信ライブラリが内部で再試行した分は記録に残らないので、手がかりが無くても再送でないとは決めない |
+| 二重に届いたという報告 | 投稿先が 2 つあるか、同じ投稿が別の ID でキューに入ったか、再送した | 別の監視対象の投稿先が同じチャンネルを指して両方 `sent` か (リポスト)。リポストなら元投稿の ID で引き直す (リポスト自体の ID からは、元投稿の ID で投入された行が見つからない)。同じ投稿先に `postId` の違う `sent` のキュー行が 2 つあれば、同じ投稿が別の ID で投入された (リポストの通知が自身の ID を持たない場合など)。どの通知や観測から投入されたかは `queue[].source` と `notifications`、`observations` で照らす。1 つだけなら再送を疑う。`attempts` の `failed` の後の `sent` (受理されたのに応答を受け取れなかった送信の再試行) や、`/admin/runs` の `startedAt` の前後の送信 (受理後に DB を更新する前の停止) が手がかりになる。ただし Discord への要求を送信ライブラリが内部で再試行した分は記録に残らないので、手がかりが無くても再送でないとは決めない |
 
 `/admin/posts` が 404 を返すのは、動作中の版にまだこのエンドポイントが無いときである。
 そのときは `/admin/notifications?limit=1000` を投稿 ID (`postId` か `notificationPostId`) で絞る。

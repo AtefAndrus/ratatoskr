@@ -1,4 +1,5 @@
 import type { DeliveryStatus } from "../db/repositories/deliveries";
+import type { TimePage } from "../db/repositories/recentPage";
 import type { ReceiverStatus } from "../services/receiverSupervisor";
 import { getRecentLogs, type LogLevel } from "../utils/logger";
 import { metrics } from "../utils/metrics";
@@ -40,10 +41,31 @@ function readLimit(url: URL): number | Response {
 }
 
 function readId(url: URL, prefix: string): number | null {
-  const rest = url.pathname.slice(prefix.length);
-  if (!/^\d+$/.test(rest)) return null;
-  const value = Number(rest);
+  return parseId(url.pathname.slice(prefix.length));
+}
+
+function parseId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
   return Number.isSafeInteger(value) ? value : null;
+}
+
+function readBefore(url: URL): number | undefined | Response {
+  const raw = url.searchParams.get("before");
+  if (raw === null) return undefined;
+  return parseId(raw) ?? jsonError(400, "Invalid before");
+}
+
+function readTimePage(url: URL): TimePage | undefined | Response {
+  const raw = url.searchParams.get("until");
+  if (raw === null) {
+    return url.searchParams.has("before") ? jsonError(400, "before requires until") : undefined;
+  }
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return jsonError(400, "Invalid until");
+  const before = readBefore(url);
+  if (before instanceof Response) return before;
+  return { until: new Date(ms).toISOString(), before };
 }
 
 /**
@@ -123,8 +145,10 @@ export function createAdminRouter(
       handle: (url) => {
         const limit = readLimit(url);
         if (limit instanceof Response) return limit;
+        const page = readTimePage(url);
+        if (page instanceof Response) return page;
         const kind = url.searchParams.get("kind") ?? undefined;
-        return read({ op: "notifications", limit, kind });
+        return read({ op: "notifications", limit, kind, page });
       },
     },
     {
@@ -132,12 +156,15 @@ export function createAdminRouter(
       handle: (url) => {
         const limit = readLimit(url);
         if (limit instanceof Response) return limit;
+        const page = readTimePage(url);
+        if (page instanceof Response) return page;
         const status = url.searchParams.get("status");
         if (status !== null && !VALID_STATUSES.has(status)) return jsonError(400, "Invalid status");
         return read({
           op: "deliveries",
           limit,
           status: (status as DeliveryStatus | null) ?? undefined,
+          page,
         });
       },
     },
@@ -146,11 +173,14 @@ export function createAdminRouter(
       handle: (url) => {
         const limit = readLimit(url);
         if (limit instanceof Response) return limit;
+        const page = readTimePage(url);
+        if (page instanceof Response) return page;
         return read({
           op: "observations",
           limit,
           targetHandle: url.searchParams.get("target") ?? undefined,
           errorsOnly: url.searchParams.get("errors") === "1",
+          page,
         });
       },
     },
@@ -177,11 +207,24 @@ export function createAdminRouter(
       handle: (url) => {
         const limit = readLimit(url);
         if (limit instanceof Response) return limit;
+        const page = readTimePage(url);
+        if (page instanceof Response) return page;
         return read({
           op: "exchanges",
           limit,
           source: url.searchParams.get("source") ?? undefined,
+          page,
         });
+      },
+    },
+    {
+      match: (pathname) => pathname === "/admin/runs",
+      handle: (url) => {
+        const limit = readLimit(url);
+        if (limit instanceof Response) return limit;
+        const before = readBefore(url);
+        if (before instanceof Response) return before;
+        return read({ op: "runs", limit, before });
       },
     },
   ];

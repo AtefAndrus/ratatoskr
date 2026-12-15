@@ -7,6 +7,7 @@ import { ExchangeRepository } from "../db/repositories/exchanges";
 import { InternalGraphqlRepository } from "../db/repositories/internalGraphql";
 import { MaintenanceRepository } from "../db/repositories/maintenance";
 import { NotificationRepository } from "../db/repositories/notifications";
+import { ProcessRunRepository } from "../db/repositories/processRuns";
 import { ReceiverRepository } from "../db/repositories/receivers";
 import { RouteRepository } from "../db/repositories/routes";
 import { TargetRepository } from "../db/repositories/targets";
@@ -31,6 +32,7 @@ try {
         observations: new InternalGraphqlRepository(db),
         exchanges: new ExchangeRepository(db),
         maintenance: new MaintenanceRepository(db),
+        processRuns: new ProcessRunRepository(db),
       },
       request,
     );

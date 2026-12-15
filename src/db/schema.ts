@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 const TIMESTAMP_DEFAULT = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
@@ -322,6 +322,23 @@ const MIGRATIONS: ReadonlyArray<(database: Database) => void> = [
     database.exec(`
       CREATE INDEX internal_graphql_observations_error_idx
         ON internal_graphql_observations(id)
+        WHERE error IS NOT NULL OR parse_error IS NOT NULL
+           OR response_status IS NULL OR response_status != 200;
+    `);
+  },
+  (database) => {
+    database.exec(`
+      CREATE TABLE process_runs (
+        id INTEGER PRIMARY KEY,
+        started_at TEXT NOT NULL,
+        version TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        stopped_at TEXT,
+        stop_reason TEXT
+      ) STRICT;
+
+      CREATE INDEX internal_graphql_observations_error_fetched_idx
+        ON internal_graphql_observations(fetched_at)
         WHERE error IS NOT NULL OR parse_error IS NOT NULL
            OR response_status IS NULL OR response_status != 200;
     `);

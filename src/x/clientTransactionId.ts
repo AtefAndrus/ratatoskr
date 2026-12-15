@@ -5,6 +5,24 @@ export interface TransactionPair {
 
 const TRANSACTION_EPOCH_SECONDS = 1_682_924_400;
 const KEYWORD = "obfiowerehiring";
+const TRANSACTION_TRAILER_BYTES = 21;
+
+export function recoverTransactionVerification(transactionId: string): string | null {
+  const encoded = Buffer.from(transactionId, "base64");
+  if (
+    encoded.length < 1 + TRANSACTION_TRAILER_BYTES ||
+    encoded.toString("base64").replace(/=+$/, "") !== transactionId
+  )
+    return null;
+
+  const mask = encoded[0]!;
+  if ((encoded[encoded.length - 1]! ^ mask) !== 3) return null;
+  const end = encoded.length - TRANSACTION_TRAILER_BYTES;
+  for (let index = 1; index < end; index += 1) {
+    encoded[index] = encoded[index]! ^ mask;
+  }
+  return encoded.toString("base64", 1, end);
+}
 
 export async function generateClientTransactionId(
   method: string,

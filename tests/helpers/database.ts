@@ -8,6 +8,7 @@ import { GuildSettingsRepository } from "../../src/db/repositories/guildSettings
 import { InternalGraphqlRepository } from "../../src/db/repositories/internalGraphql";
 import { MaintenanceRepository } from "../../src/db/repositories/maintenance";
 import { NotificationRepository } from "../../src/db/repositories/notifications";
+import { ProcessRunRepository } from "../../src/db/repositories/processRuns";
 import { ReceiverRepository } from "../../src/db/repositories/receivers";
 import { RouteRepository } from "../../src/db/repositories/routes";
 import { TargetRepository } from "../../src/db/repositories/targets";
@@ -24,6 +25,7 @@ export interface TestContext {
   observations: InternalGraphqlRepository;
   exchanges: ExchangeRepository;
   maintenance: MaintenanceRepository;
+  processRuns: ProcessRunRepository;
   guildSettings: GuildSettingsRepository;
 }
 
@@ -40,6 +42,7 @@ export function createTestContext(): TestContext {
     observations: new InternalGraphqlRepository(db),
     exchanges: new ExchangeRepository(db),
     maintenance: new MaintenanceRepository(db),
+    processRuns: new ProcessRunRepository(db),
     guildSettings: new GuildSettingsRepository(db),
   };
 }

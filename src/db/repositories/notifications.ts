@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
 
+import { recentPageSql, type TimePage } from "./recentPage";
+
 export interface NewAutopushFrame {
   receiverId: number;
   receivedAt: string;
@@ -47,15 +49,17 @@ export interface ParsedNotificationView {
   headersJson: string | null;
 }
 
-const SELECT_NOTIFICATION_VIEW = `
-  SELECT parsed.id, parsed.frame_id AS frameId, frames.receiver_id AS receiverId,
+const SELECT_NOTIFICATION_FIELDS = `
+  SELECT parsed.id AS id, parsed.frame_id AS frameId, frames.receiver_id AS receiverId,
          frames.received_at AS receivedAt, parsed.parsed_at AS parsedAt,
          parsed.parser_version AS parserVersion, parsed.notification_kind AS notificationKind,
          parsed.post_id AS postId, parsed.post_url AS postUrl, parsed.author_handle AS authorHandle,
          parsed.notification_post_id AS notificationPostId,
          parsed.notification_title AS notificationTitle, parsed.target_id AS targetId,
          targets.handle AS targetHandle, parsed.parse_error AS parseError,
-         parsed.decrypted_text AS decryptedText, frames.headers_json AS headersJson
+         parsed.decrypted_text AS decryptedText, frames.headers_json AS headersJson`;
+
+const SELECT_NOTIFICATION_VIEW = `${SELECT_NOTIFICATION_FIELDS}
   FROM parsed_notifications AS parsed
   JOIN autopush_frames AS frames ON frames.id = parsed.frame_id
   LEFT JOIN watch_targets AS targets ON targets.id = parsed.target_id
@@ -98,15 +102,22 @@ export class NotificationRepository {
     return row.id;
   }
 
-  listRecent(limit: number, kind?: string): ParsedNotificationView[] {
+  listRecent(limit: number, kind?: string, page?: TimePage): ParsedNotificationView[] {
     return this.db
       .query(
-        `${SELECT_NOTIFICATION_VIEW}
-         WHERE ($kind IS NULL OR parsed.notification_kind = $kind)
-         ORDER BY parsed.id DESC
-         LIMIT $limit`,
+        recentPageSql(
+          `${SELECT_NOTIFICATION_FIELDS}
+           FROM autopush_frames AS frames
+           CROSS JOIN parsed_notifications AS parsed ON parsed.frame_id = frames.id
+           LEFT JOIN watch_targets AS targets ON targets.id = parsed.target_id
+           WHERE ($kind IS NULL OR parsed.notification_kind = $kind)`,
+          "frames.received_at",
+          "parsed.id",
+          "receivedAt",
+          page,
+        ),
       )
-      .all({ limit, kind: kind ?? null }) as ParsedNotificationView[];
+      .all({ limit, kind: kind ?? null, ...page }) as ParsedNotificationView[];
   }
 
   /** リポストの通知は URI が元投稿を指すので、通知主体側の投稿 ID でも引く。 */

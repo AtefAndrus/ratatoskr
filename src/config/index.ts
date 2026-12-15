@@ -53,6 +53,7 @@ const configSchema = z.object({
   internalPollEnabled: booleanString.default(true),
   rawRetentionDays: z.coerce.number().int().min(1).default(1),
   retentionDays: z.coerce.number().int().min(1).default(30),
+  auditRetentionDays: z.coerce.number().int().min(1).default(120),
   xWebBearerToken: z.string().min(1).default(X_WEB_BEARER_TOKEN),
 });
 
@@ -112,8 +113,14 @@ export const envVarDefinitions: EnvVarDefinition[] = [
   {
     name: "RETENTION_DAYS",
     required: false,
-    description: "通知・観測・配信の各記録行を保持する日数",
+    description: "成功した内部 GraphQL 観測を保持する日数",
     default: "30",
+  },
+  {
+    name: "AUDIT_RETENTION_DAYS",
+    required: false,
+    description: "失敗した観測、Web Push 通知、送信履歴、外部とのやり取りを保持する日数",
+    default: "120",
   },
   {
     name: "X_WEB_BEARER_TOKEN",
@@ -135,6 +142,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     internalPollEnabled: env.INTERNAL_POLL_ENABLED,
     rawRetentionDays: env.RAW_RETENTION_DAYS,
     retentionDays: env.RETENTION_DAYS,
+    auditRetentionDays: env.AUDIT_RETENTION_DAYS,
     xWebBearerToken: env.X_WEB_BEARER_TOKEN || undefined,
   });
 }

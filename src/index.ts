@@ -1,5 +1,6 @@
 import { Events } from "discord.js";
 
+import packageJson from "../package.json";
 import { DiscordAlertSender } from "./bot/alertSender";
 import { createBotClient } from "./bot/client";
 import { registerCommands } from "./bot/commands";
@@ -15,6 +16,7 @@ import { GuildSettingsRepository } from "./db/repositories/guildSettings";
 import { InternalGraphqlRepository } from "./db/repositories/internalGraphql";
 import { MaintenanceRepository } from "./db/repositories/maintenance";
 import { NotificationRepository } from "./db/repositories/notifications";
+import { ProcessRunRepository, type ProcessStopReason } from "./db/repositories/processRuns";
 import { ReceiverRepository } from "./db/repositories/receivers";
 import { RouteRepository } from "./db/repositories/routes";
 import { TargetRepository } from "./db/repositories/targets";
@@ -24,6 +26,7 @@ import { startHttpServer } from "./http/server";
 import { runRetentionLoop } from "./maintenance/retention";
 import { DeliveryService } from "./services/deliveryService";
 import { EmbedRepairService } from "./services/embedRepairService";
+import { startProcessRun } from "./services/processRun";
 import { ReceiverSupervisor } from "./services/receiverSupervisor";
 import { WatchService } from "./services/watchService";
 import { logger } from "./utils/logger";
@@ -44,6 +47,13 @@ async function bootstrap(): Promise<void> {
 
   noteActivity("db.open");
   const db = openDatabase(config.databasePath);
+  const processRun = startProcessRun(new ProcessRunRepository(db), packageJson.version);
+  if (processRun !== null) {
+    const heartbeat = setInterval(processRun.heartbeat, 60_000).unref();
+    abortController.signal.addEventListener("abort", () => clearInterval(heartbeat), {
+      once: true,
+    });
+  }
   metrics.attach({ databasePath: config.databasePath });
   const receivers = new ReceiverRepository(db, config.xWebBearerToken);
   const targets = new TargetRepository(db);
@@ -111,13 +121,14 @@ async function bootstrap(): Promise<void> {
       maintenance,
       rawRetentionDays: config.rawRetentionDays,
       retentionDays: config.retentionDays,
+      auditRetentionDays: config.auditRetentionDays,
       signal: abortController.signal,
     }),
   ];
   const background = Promise.all(backgroundTasks);
 
   let shuttingDown = false;
-  const shutdown = (reason: string): void => {
+  const shutdown = (reason: ProcessStopReason): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info("Shutting down", { reason });
@@ -130,6 +141,7 @@ async function bootstrap(): Promise<void> {
       }
       await httpServer.stop();
       await client.destroy();
+      processRun?.stop(reason);
       db.close();
       logger.info("Shutdown complete");
       process.exit(0);

@@ -66,7 +66,9 @@ test("失敗した観測の一覧は部分索引をたどり、失敗の 4 つ�
       .map((row) => row.detail)
       .filter((detail) => /\bobservations\b/.test(detail));
     // 計画の全文は固定しない。SQLite の実行計画の表示は版によって変わりうる。
-    expect(details).toEqual([expect.stringContaining("internal_graphql_observations_error_idx")]);
+    expect(details).toEqual([
+      expect.stringContaining("internal_graphql_observations_error_fetched_idx"),
+    ]);
   } finally {
     context.db.close();
   }

@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
+import { z } from "zod";
+
+import type { TimePage } from "../src/db/repositories/recentPage";
 import { canonicalizeQuery } from "../src/http/adminAuth";
 import { createAdminRouter } from "../src/http/adminEndpoints";
 import {
+  adminReadRequestSchema,
   executeAdminRead,
   type AdminReadRepositories,
   type AdminReadRequest,
@@ -10,13 +14,14 @@ import {
 import { hmacSha256Hex } from "../src/http/hmac";
 import { xSnowflakeTimestampMs } from "../src/services/deliveryService";
 import { clearRecentLogs, logger } from "../src/utils/logger";
+import { generateClientTransactionId } from "../src/x/clientTransactionId";
 import { addReceiver, addTarget, createTestContext, recentPostId } from "./helpers/database";
 
 const SECRET = "test-admin-secret";
 
 function inProcessReader(repositories: AdminReadRepositories) {
   return async (request: AdminReadRequest) => ({
-    ...executeAdminRead(repositories, request),
+    ...executeAdminRead(repositories, adminReadRequestSchema.parse(request)),
     headers: { "Content-Type": "application/json" },
   });
 }
@@ -32,7 +37,253 @@ async function signedRequest(url: string, method = "GET", secret = SECRET): Prom
   });
 }
 
+const AUDIT_LISTS = [
+  {
+    op: "observations",
+    time: "fetchedAt",
+    index: "internal_graphql_observations_fetched_idx",
+    filter: { target: "example", errors: "1" },
+    bindings: { targetHandle: null },
+  },
+  {
+    op: "deliveries",
+    time: "attemptedAt",
+    index: "discord_deliveries_attempted_idx",
+    filter: { status: "failed" },
+    bindings: { status: null },
+  },
+  {
+    op: "exchanges",
+    time: "occurredAt",
+    index: "external_exchanges_occurred_idx",
+    filter: { source: "x_push_registration" },
+    bindings: { source: null },
+  },
+  {
+    op: "notifications",
+    time: "receivedAt",
+    index: "autopush_frames_received_idx",
+    filter: { kind: "post" },
+    bindings: { kind: null },
+  },
+] as const;
+
+const TIE_TIME = "2026-09-03T00:00:02.000Z";
+const VERIFICATION = Buffer.from("sample verification").toString("base64");
+
+async function seedAuditLists(context: ReturnType<typeof createTestContext>): Promise<void> {
+  const receiverId = addReceiver(context);
+  const targetId = addTarget(context);
+  const otherTargetId = addTarget(context, { handle: "other" });
+  const routeId = context.routes.add({ targetId, guildId: "g", channelId: "c" }).route.id;
+  const transactionId = await generateClientTransactionId("GET", "/test", {
+    verification: VERIFICATION,
+    animationKey: "sample animation",
+  });
+  const times = [
+    "2026-09-03T00:00:01.000Z",
+    "2026-09-03T00:00:03.000Z",
+    TIE_TIME,
+    TIE_TIME,
+    "2026-09-03T00:00:00.000Z",
+    TIE_TIME,
+  ];
+  context.db.transaction(() => {
+    for (const [offset, time] of times.entries()) {
+      const id = offset + 1;
+      const matching = id !== 4 && id !== 5;
+      context.db
+        .query(
+          `INSERT INTO internal_graphql_observations
+             (receiver_id, target_id, fetched_at, completed_at, query_id, endpoint,
+              variables_json, features_json, response_status, transaction_id)
+           VALUES ($receiverId, $targetId, $time, $time, 'q', 'e', '{}', '{}', $status, $transactionId)`,
+        )
+        .run({
+          receiverId,
+          targetId: id === 5 ? otherTargetId : targetId,
+          time,
+          status: id === 4 ? 200 : 404,
+          transactionId: id === 2 ? transactionId : id === 6 ? "invalid" : null,
+        });
+      context.db
+        .query(
+          `INSERT INTO discord_deliveries
+             (source, source_record_id, route_id, attempted_at, status)
+           VALUES ('internal_graphql', $id, $routeId, $time, $status)`,
+        )
+        .run({ id, routeId, time, status: matching ? "failed" : "sent" });
+      context.db
+        .query(
+          `INSERT INTO external_exchanges (source, occurred_at, method, url)
+           VALUES ($source, $time, 'GET', 'https://example.test')`,
+        )
+        .run({ source: matching ? "x_push_registration" : "x_transaction_pairs", time });
+      const frameId = id === 4 ? 3 : id;
+      if (id !== 4)
+        context.db
+          .query("INSERT INTO autopush_frames (id, receiver_id, received_at) VALUES (?, ?, ?)")
+          .run(frameId, receiverId, time);
+      context.db
+        .query(
+          `INSERT INTO parsed_notifications (frame_id, parsed_at, parser_version, notification_kind)
+           VALUES (?, ?, ?, ?)`,
+        )
+        .run(frameId, time, String(id), matching ? "post" : "other");
+    }
+  })();
+}
+
 describe("admin endpoints", () => {
+  test.each(AUDIT_LISTS)("$op は時刻と id の順に全ページを重複なく返す", async (spec) => {
+    const context = createTestContext();
+    try {
+      await seedAuditLists(context);
+      const router = createAdminRouter({
+        adminApiSecret: SECRET,
+        read: inProcessReader(context),
+        receiverStatuses: () => [],
+      });
+      const endpoint = `http://localhost:3000/admin/${spec.op}`;
+      const schema = z.object({
+        [spec.op]: z
+          .object({
+            id: z.number(),
+            [spec.time]: z.string(),
+            transactionVerification: z.string().nullable().optional(),
+          })
+          .array(),
+      });
+      const list = async (query: URLSearchParams) => {
+        const result = await router(await signedRequest(`${endpoint}?${query}`));
+        expect(result.status).toBe(200);
+        const body: unknown = await result.json();
+        if (spec.op === "observations") expect(JSON.stringify(body)).not.toContain("transactionId");
+        return schema.parse(body)[spec.op]!;
+      };
+      expect(
+        (await list(new URLSearchParams({ until: "2026-09-03T09:00:02+09:00" }))).map(
+          ({ id }) => id,
+        ),
+      ).toEqual([1, 5]);
+
+      for (const filtered of [false, true]) {
+        const query = new URLSearchParams(filtered ? spec.filter : {});
+        query.set("limit", "1");
+        const rows: Awaited<ReturnType<typeof list>> = [];
+        for (let i = 0; i < 7; i += 1) {
+          const page = await list(query);
+          if (page.length === 0) break;
+          const last = page[0]!;
+          rows.push(last);
+          query.set("until", String(last[spec.time]));
+          query.set("before", String(last.id));
+        }
+        expect(rows.map(({ id }) => id)).toEqual(filtered ? [2, 6, 3, 1] : [2, 6, 4, 3, 1, 5]);
+        if (spec.op === "observations") {
+          expect(rows[0]!.transactionVerification).toBe(VERIFICATION.slice(0, 16));
+          expect(rows[1]!.transactionVerification).toBeNull();
+          expect(rows[2]!.transactionVerification).toBeNull();
+        }
+      }
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test.each(AUDIT_LISTS)("$op は時刻の索引で先頭と続きのページを読む", (spec) => {
+    const context = createTestContext();
+    try {
+      const query = context.db.query.bind(context.db);
+      const pages: Array<TimePage | undefined> = [
+        undefined,
+        { until: TIE_TIME },
+        { until: TIE_TIME, before: 10 },
+      ];
+      const issued: string[] = [];
+      context.db.query = (sql: string) => {
+        issued.push(sql);
+        return query(sql);
+      };
+      for (const page of pages) {
+        const limit = 10;
+        executeAdminRead(context, { op: spec.op, limit, errorsOnly: false, page });
+        const plan = query(`EXPLAIN QUERY PLAN ${issued.at(-1)!}`).all({
+          limit,
+          ...spec.bindings,
+          ...page,
+        }) as Array<{ detail: string }>;
+        const details = plan.map(({ detail }) => detail);
+        expect(details.some((detail) => /^SCAN \S+$/.test(detail))).toBe(false);
+        expect(details.filter((detail) => detail.includes(spec.index))).toHaveLength(
+          page?.before === undefined ? 1 : 2,
+        );
+        if (page !== undefined) {
+          expect(
+            details.some((detail) => detail.startsWith("SEARCH ") && detail.includes(spec.index)),
+          ).toBe(true);
+        }
+      }
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test.each(AUDIT_LISTS)("$op は無効な until と before を 400 にする", async ({ op }) => {
+    const router = createAdminRouter({
+      adminApiSecret: SECRET,
+      read: () => {
+        throw new Error("Invalid queries must not reach the database");
+      },
+      receiverStatuses: () => [],
+    });
+    const check = async (query: string, error: string) => {
+      const result = await router(
+        await signedRequest(`http://localhost:3000/admin/${op}?${query}`),
+      );
+      expect(result.status).toBe(400);
+      expect(await result.json()).toEqual({ error });
+    };
+    await check("until=invalid", "Invalid until");
+    await check("before=1", "before requires until");
+    for (const raw of ["", "1.5", "-1", "9007199254740992", "invalid"]) {
+      await check(`until=${TIE_TIME}&before=${raw}`, "Invalid before");
+    }
+  });
+
+  test("runs は起動記録を返し、before で続きが読める", async () => {
+    const context = createTestContext();
+    try {
+      const now = new Date(TIE_TIME);
+      const first = context.processRuns.start("1.0.0", now);
+      const second = context.processRuns.start("1.1.0", now);
+      const router = createAdminRouter({
+        adminApiSecret: SECRET,
+        read: inProcessReader(context),
+        receiverStatuses: () => [],
+      });
+      const list = async (query: string) => {
+        const response = await router(
+          await signedRequest(`http://localhost:3000/admin/runs?${query}`),
+        );
+        return { status: response.status, body: (await response.json()) as unknown };
+      };
+      expect(await list("limit=1")).toMatchObject({
+        status: 200,
+        body: { runs: [{ id: second }] },
+      });
+      expect(await list(`limit=1&before=${second}`)).toMatchObject({
+        status: 200,
+        body: { runs: [{ id: first }] },
+      });
+      expect(await list("before=0")).toEqual({ status: 200, body: { runs: [] } });
+      expect(await list("before=-1")).toEqual({ status: 400, body: { error: "Invalid before" } });
+      expect(await list("limit=1001")).toEqual({ status: 400, body: { error: "Invalid limit" } });
+    } finally {
+      context.db.close();
+    }
+  });
+
   test.each([500, 503, 504])(
     "DB 読み取りのエラー %s を全エンドポイントでそのまま返す",
     async (status) => {
@@ -59,6 +310,7 @@ describe("admin endpoints", () => {
         "observations/1",
         "posts/1",
         "exchanges",
+        "runs",
       ]) {
         const response = await router(await signedRequest(`http://localhost:3000/admin/${path}`));
         expect(response.status).toBe(status);
