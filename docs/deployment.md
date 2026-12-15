@@ -91,7 +91,7 @@ GitHub Release を公開すると、`.github/workflows/publish-image.yml` がイ
 デプロイ先では、そのタグと digest にイメージを替えて起動し直す。
 手で替えるほか、Kubernetes では GitOps の image automation で、`v<major>.<minor>.<patch>` の形のタグのうち semver で最も新しいものと、その digest を定義へ書き戻させることもできる。
 
-公開したイメージに切り替わったかは、デプロイ先で動いているコンテナのイメージの manifest の digest が、公開したタグの digest (レジストリが返す `Docker-Content-Digest`) と一致することで確認する。Docker ではイメージ ID ではなく、`docker image inspect` の `RepoDigests` の `ghcr.io/atefandrus/ratatoskr@sha256:...` を比べる。Kubernetes では Pod の `status.containerStatuses[].imageID` が `ghcr.io/atefandrus/ratatoskr@sha256:...` の形ならその digest を比べる。コンテナランタイムによってはイメージ設定の digest を返し、そのときは manifest の digest と一致しない。
+公開したイメージに切り替わったかは、デプロイ先で動いているコンテナのイメージの manifest の digest が、公開したタグの digest (レジストリが返す `Docker-Content-Digest`) と一致することで確認する。Docker ではイメージ ID ではなく、`docker image inspect` の `RepoDigests` の `ghcr.io/atefandrus/ratatoskr@sha256:...` を比べる。Kubernetes では、同じ `containerStatuses[]` の要素の `state.running` があり `ready` が `true` であること (起動に失敗して再起動を待つコンテナも新しい `imageID` を示すため) を確認したうえで、その `imageID` が `ghcr.io/atefandrus/ratatoskr@sha256:...` の形ならその digest を比べる。コンテナランタイムによってはイメージ設定の digest を返し、そのときは manifest の digest と一致しない。
 `/health` は、HTTP 200 で新しい `version` を返せば、新しいバージョンのプロセスが Discord に接続して動いていることを示す。`version` は `package.json` の値なので、同じバージョン番号で作った別のイメージと区別しない。
 Discord に接続していないプロセスも `version` と `startedAt` を HTTP 503 で返すので、状態コードも見る。
 
