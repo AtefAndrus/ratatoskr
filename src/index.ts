@@ -34,8 +34,9 @@ import { metrics } from "./utils/metrics";
 import { noteActivity, startStallWatch } from "./utils/stallWatch";
 import { InternalGraphqlConfigurationProvider } from "./x/internalGraphql";
 
-async function bootstrap(abortController: AbortController): Promise<void> {
+async function bootstrap(): Promise<void> {
   // DB を開く処理や HTTP サーバーの起動前の停止も捉えるよう、最初に監視を始める。
+  const abortController = new AbortController();
   startStallWatch(abortController.signal);
   const config = loadConfigFromEnvFiles();
   logger.info("Configuration loaded", {
@@ -163,9 +164,7 @@ async function bootstrap(abortController: AbortController): Promise<void> {
   await background;
 }
 
-const abortController = new AbortController();
-bootstrap(abortController).catch((error: unknown) => {
-  abortController.abort();
+bootstrap().catch((error: unknown) => {
   logger.error("ratatoskr failed to start", { error });
   process.exitCode = 1;
 });

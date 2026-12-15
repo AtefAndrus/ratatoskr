@@ -96,9 +96,7 @@ X (内部 GraphQL) ◀──適応ポーリング── 受信アカウント �
 
 - **デプロイ**：本番の Kubernetes の定義、永続ボリューム、環境変数、Release からの自動デプロイは [docs/deployment.md](docs/deployment.md) に記載する。
 - **コンテナイメージ**：Release の公開で `ghcr.io/atefandrus/ratatoskr` へ、Release のタグ名とコミットの完全な SHA のタグで公開する。既存タグは上書きせず、`latest` は付けない。package は初回公開時に private で作られるため、初回公開後に所有者が public へ切り替える。詳細は [docs/deployment.md](docs/deployment.md#5-ghcr-へのイメージ公開) に記載する。
-- X 側の仕様変更を追えるよう、AutoPush の生フレーム、復号済みペイロード、内部 GraphQL の生応答、X との登録やフォローの応答を SQLite に保存する。
-- 生応答本文は `RAW_RETENTION_DAYS` で先に削除し、成功した観測は `RETENTION_DAYS`、失敗した観測と Web Push 通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` まで残す。
-- 配信キュー、補完進捗、重複排除の根拠である配信 claim、プロセスの稼働記録は保持期間の整理の対象外である。
+- **運用データ**：X 側の仕様変更を追えるよう、AutoPush の生フレーム、復号済みペイロード、内部 GraphQL の生応答、X との登録やフォローの応答を SQLite に保存する。生応答本文は `RAW_RETENTION_DAYS` で先に削除し、成功した観測は `RETENTION_DAYS`、失敗した観測と Web Push 通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` まで残す。配信キュー、補完進捗、重複排除の根拠である配信 claim、プロセスの稼働記録は保持期間の整理の対象外である。
 - **管理 API**：保存したデータは HMAC 認証付きの読み取り専用 API から取得できる。エンドポイントと署名手順は [docs/admin-api.md](docs/admin-api.md) に記載する。
 
 ### 制約

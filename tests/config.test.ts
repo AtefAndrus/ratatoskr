@@ -23,7 +23,9 @@ describe("loadConfig", () => {
     const env = { DISCORD_TOKEN: "t", DISCORD_APPLICATION_ID: "a" };
     expect(loadConfig({ ...env, AUDIT_RETENTION_DAYS: "1" }).auditRetentionDays).toBe(1);
     for (const value of ["0", "-1", "1.5", "invalid"]) {
-      expect(() => loadConfig({ ...env, AUDIT_RETENTION_DAYS: value })).toThrow();
+      expect(() => loadConfig({ ...env, AUDIT_RETENTION_DAYS: value })).toThrow(
+        /"auditRetentionDays"/,
+      );
     }
   });
 

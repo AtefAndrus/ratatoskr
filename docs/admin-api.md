@@ -132,7 +132,7 @@ bun run cli admin /admin/logs "level=warn&lines=100"
 | 問い | 見る場所 | 読み方 |
 | ---- | -------- | ------ |
 | プロセスがいつ再起動したか | `/admin/runs` | 新しい起動の `startedAt` と、その前の行の `stoppedAt` または `lastSeenAt` で時刻を絞る |
-| 特定の transaction pair に取得失敗が偏っているか | `/admin/observations` の `transactionVerification`、`responseStatus`、`error`、`parseError` | verification ごとに成否を集計する。成功した観測の保持期限を過ぎた期間は、残った失敗の件数から偏りを調べる |
+| 特定の transaction pair に取得失敗が偏っているか | `/admin/observations` の `transactionVerification`、`responseStatus`、`error`、`parseError` | verification ごとに成否を集計する。成功した観測の保持期限を過ぎた期間は失敗の件数しか残らないので、ある verification の失敗が多くても、毎回失敗したのか多く使われたのかは件数からは決まらない。pair は要求ごとに一様に無作為に選ぶので、偏りは手がかりにとどめる |
 | ある投稿が届かなかった、または遅れた理由 | `/admin/posts/<postId>` | 下の「投稿 1 件をたどる」を参照する |
 | 停止中投稿の補完がどこまで進んだか | `/admin/backlog` の `progress` | `state` が `pending` なら `nextCursor` から再開する。`lastStopReason` は直近ページの保存、429などの取得失敗、既知投稿との重なり、Bottomカーソルの欠落、カーソル循環、固定投稿以外の投稿枠も判別できないエントリも無いページ (`timeline_exhausted`)、投稿枠がすべて `notBefore` より古いページ (`not_before_reached`)、400 ページの上限 (`page_limit_reached`) のいずれで止まったかを示す。`page_limit_reached` では、それより先のページにある停止中の投稿は補完されない。X の応答が変わって終端を判定できなくなった可能性があるので、`/admin/observations/<id>` で直近の補完ページの生応答を確かめる |
 | Discord送信が滞留しているか | `/admin/backlog` の `queue` | `pending` は未送信、`sending` は送信中、`failed` は直近の送信に失敗して再試行を待つ件数である。送信中にプロセスが停止した行は次回起動時に `pending` へ戻る |
