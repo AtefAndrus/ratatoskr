@@ -47,10 +47,10 @@ docker run -d --name ratatoskr --restart unless-stopped \
 定義には次を含める。
 
 - `replicas: 1` の StatefulSet。旧 Pod が終わってから新しい Pod を起動するので、更新のたびに短い停止がある。Deployment の `spec.strategy.type: Recreate` も更新では旧 Pod の終了を待つが、Pod を手で消したときは旧 Pod の終了を待たずに代わりの Pod を作るので、同じ Token で 2 つのプロセスが接続しうる。
-- `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` (StorageClass の `reclaimPolicy`) を `Retain` にする。
+- `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` (StorageClass の `reclaimPolicy`) を `Retain` にする。SQLite は WAL を使うので、NFS のようなネットワークのファイルシステムではなく、ノードのローカルのディスクかブロックストレージを使う。
 - Pod の `securityContext` で `runAsUser: 1000`、`runAsGroup: 1000`、`fsGroup: 1000`。
 - 環境変数を入れた Secret を `envFrom` で読む。
-- `/health` の readinessProbe。
+- `/health` の readinessProbe。HTTP サーバーは起動時のマイグレーションの後に起動するので、マイグレーションの長いリリースでは起動から応答まで時間がかかる。livenessProbe や startupProbe を置くなら、その間に再起動させない猶予を持たせる。
 - 管理 API を運用者に届ける Service と、必要なら運用者だけが届く経路の Ingress。
 
 ## 2. 永続ボリュームと環境変数
@@ -81,7 +81,7 @@ kubectl exec -it <Pod> -- bun run src/cli.ts receiver:add main
 
 1 分以内にログへ `AutoPush subscription created` と `Web Push subscription registered with X` が出れば、購読の作成と X への登録が済んでいる。
 その後に `/health` の `receivers[].autopushConnected` が `true` になれば、Mozilla AutoPush に接続している。
-通知が届くかは、監視対象を登録した後に、その投稿が Discord に届くか、`/admin/notifications` に通知が残るかで確認する。
+Web Push の通知が届くかは、監視対象を登録した後に、その投稿の通知が `/admin/notifications` に残るかで確認する。Discord に投稿が届いたことだけでは分からない (内部 GraphQL の取得も同じ投稿を拾って送るため)。
 続けて Discord サーバーで `/watch add account:<X アカウント名>` を実行し、監視対象を登録する。
 
 ## 4. Release からのデプロイ
@@ -90,7 +90,8 @@ GitHub Release を公開すると、`.github/workflows/publish-image.yml` がイ
 デプロイ先では、そのタグと digest にイメージを替えて起動し直す。
 手で替えるほか、Kubernetes では GitOps の image automation で、`v<major>.<minor>.<patch>` の形のタグのうち semver で最も新しいものと、その digest を定義へ書き戻させることもできる。
 
-切り替わったかは、`/health` が HTTP 200 を返し、`version` が新しいバージョンで、`startedAt` が切り替えの後の時刻であることで確認する。
+公開したイメージに切り替わったかは、デプロイ先で動いているコンテナのイメージの digest が、公開したタグの digest と一致することで確認する。
+`/health` は、HTTP 200 で新しい `version` を返せば、新しいバージョンのプロセスが Discord に接続して動いていることを示す。`version` は `package.json` の値なので、同じバージョン番号で作った別のイメージと区別しない。
 Discord に接続していないプロセスも `version` と `startedAt` を HTTP 503 で返すので、状態コードも見る。
 
 起動時のマイグレーションが確定した後でイメージを前のバージョンへ戻すと、DB のスキーマが新しすぎて前のバージョンは起動を拒む (`src/db/schema.ts` の `applyMigrations`)。
