@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 export type BacklogState = "pending" | "complete";
 
 /**
- * X が返す履歴を末尾までたどった実測は最大 162 ページだった。
+ * 上限は、X が返す履歴を末尾までたどり切るのに要したページ数に余裕を持たせた値である。
  * 終端の判定が X の応答の変化で効かなくなっても、補完が通常取得の枠を使い続けないよう上限を置く。
  */
 export const BACKLOG_PAGE_LIMIT = 400;
@@ -77,7 +77,7 @@ export class BacklogRepository {
    * 補完の既知境界にする正常取得を、初回は最も古いもの、2 回目以降はカーソルなしの最も新しいものから選ぶ。
    * 受信アカウントごとに (receiver_id, target_id, fetched_at) の索引を順にたどり、最初に条件を満たした行で止める。
    * target_id と fetched_at だけで全受信アカウントをまとめて引かないのは、使える索引が fetched_at だけになり、
-   * 期間内の全対象の観測行を 1 行ずつ表から読んで並べ替えるためで、本番では対象ごとに約 30 秒イベントループが止まった。
+   * 期間内の全対象の観測行を 1 行ずつ表から読んで並べ替えるためで、大きな DB では対象ごとに長くイベントループが止まった。
    */
   private findBaseline(
     targetId: number,

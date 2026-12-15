@@ -1,13 +1,18 @@
 ---
 name: release
-description: Run the ratatoskr release process. Use when cutting a new version (e.g. `/release 0.7.0`) — bumps the version, generates a versioned CHANGELOG.md, commits, tags, pushes, and publishes a GitHub release with automatically generated notes, which triggers the GHCR image publish that Flux on the production cluster picks up.
+description: Run the ratatoskr release process. Use when cutting a new version (e.g. `/release 0.7.0`) — bumps the version, generates a versioned CHANGELOG.md, commits, tags, pushes, and publishes a GitHub release with automatically generated notes, which triggers the GHCR image publish, then checks the switch at the deployment target.
 ---
 
 # Release Workflow
 
 ratatoskr の v<version> をリリースする。
-GitHub Release の公開を契機に `.github/workflows/publish-image.yml` が GHCR へイメージを公開し、本番 (talos2 の namespace `personal`) の Flux がそのイメージの tag と digest を AtefAndrus/k8s-tenant-personal の定義へ書き戻して起動し直す。
+GitHub Release の公開を契機に `.github/workflows/publish-image.yml` が GHCR へイメージを公開する。
 流れの詳細は [docs/deployment.md](../../../docs/deployment.md) の「4. Release からのデプロイ」にある。
+
+デプロイ先に固有の手順は、リポジトリの直下の `.ops/README.md` にある (運用者が置く。git の対象外)。
+始める前に読み、読めたら Step 2 と Step 4 でその手順に従う。
+読めなければ、この文書の一般の手順に従い、最後の報告に「デプロイ先の手順を読めなかった」と書く。
+このリポジトリは公開なので、リリースノートにデプロイ先の環境の名前と構成を書かない (AGENTS.md の Release の項)。
 
 コミット、push、Release 作成は `scripts/release-publish.sh` だけが行う。
 `.claude/settings.local.json` の許可ルールは `/bin/bash <リポジトリの絶対パス>/scripts/release-publish.sh` の起動だけを許可しており、`git push` そのものは許可していない。
@@ -33,13 +38,22 @@ Step 1 が出した差分に次のいずれかがあるときだけ、自動生�
 | 差分 | 書く節 |
 | ---- | ---- |
 | `SCHEMA_VERSION` の変更 | `## 移行`: 起動時に走るマイグレーションと、既存データや既存の経路の挙動がどうなるか |
-| 環境変数の追加・変更・既定値の変更 | `## デプロイ後の確認` の冒頭: k8s-tenant-personal の Secret `ratatoskr-env` で設定が要るか、不要か |
-| Dockerfile や永続ボリューム、k8s-tenant-personal 側の手作業 | `## 移行`: 必要な手作業 |
+| 環境変数の追加・変更・既定値の変更 | `## デプロイ後の確認` の冒頭: 運用者が値を設定する必要があるか、不要か |
+| Dockerfile や永続ボリューム、デプロイ先の定義の手作業 | `## 移行`: 必要な手作業 |
 | 観測で確かめるべき挙動の変更 | `## デプロイ後の確認`: `/health`、`/watch list`、`bun run cli admin /admin/...` で何を見るか |
 
 Renovate による Dockerfile の bun 更新のように、運用者の作業が要らない差分では節を書かない。
 節の中身は対象 PR の本文を読んで書き、推測で埋めない。
 ノートのファイルはリポジトリの外 (スクラッチ領域) に置く。リポジトリ内に置くと作業ツリーが汚れ、Step 3 が止まる。
+
+公開した後は、デプロイ先がすぐ新しいイメージを使いうる。
+環境変数の追加、変更、既定値の変更、永続ボリュームや定義の手作業があるときは、公開の前に済ませる。
+`.ops/README.md` を読めたら、そこにある公開前の手順に従う。
+読めなければ、デプロイ先で動いているバージョンをユーザーに尋ね、そのバージョンより後の各 Release のノート全体 (節の名前によらない)、そのバージョンのタグから今回のコミットまでの変更 (`git log v<動いているバージョン>..HEAD`。Release の作成だけ失敗したバージョンのようにノートの無い変更も含む)、今回の対象 PR の本文と差分から、新しいバージョンの起動の前に済ませる作業の候補を選んでユーザーに示す。
+この skill はデプロイ先の設定 (起動コマンド、probe、ボリューム) を知らないので、候補は網羅ではない。
+docs/deployment.md の「1. 構成」と「Kubernetes で動かす」の前提にデプロイ先の設定が合っているかの確認も、ユーザーに頼む。
+済んだという回答を得るまで Step 3 に進まない。
+この場合、デプロイ先の状態はこの skill では調べず、ユーザーの回答を前提とする。
 
 ## Step 3: Publish
 
@@ -73,7 +87,22 @@ main の ruleset は必須ステータスチェックを課すが Admin ロー�
 ## Step 4: Verify
 
 1. スクリプトが最後に出力した Release の URL を開ける: `gh release view v<version>`
-2. イメージ公開の workflow が成功している。リリースコミットの実行を `gh run list --workflow publish-image.yml --commit "$(git rev-parse "v<version>^{commit}")" --json databaseId,status,conclusion` で探し、`gh run watch <databaseId> --exit-status` で終わるまで待つ。公開直後は実行が一覧に出るまで数秒かかり、`-L 1` で最新の実行を見ると前回の成功を今回のものと取り違える。空の一覧はまだ始まっていないことを示し、成功を示さない。
-3. Flux がタグと digest を書き戻した。`gh api 'repos/AtefAndrus/k8s-tenant-personal/commits?path=apps/ratatoskr/statefulset.yaml&per_page=20' --jq '[.[] | select(.commit.message | contains("ratatoskr:v<version>@sha256:"))][0] | {sha, date: .commit.committer.date, message: .commit.message}'` が、`Update the ratatoskr image to ghcr.io/atefandrus/ratatoskr:v<version>@sha256:...` のコミットを返すまで待ち、その `date` を控える。まだ無い間は各値が `null` になる。最新の 1 件だけを見ないのは、書き戻しの後に同じファイルへ別の変更が入ると見落とすためである。ImageRepository と ImageUpdateAutomation はどちらも 30 分間隔なので、公開から 1 時間ほどかかることがある。90 分たっても現れなければ、k8s-tenant-personal 側の Flux (ImagePolicy と ImageUpdateAutomation) の状態をユーザーに確認してもらう。
-4. 本番が新しいバージョンで動いている。管理 API の宛先 (`ADMIN_BASE_URL`、tailnet の `ratatoskr` の HTTPS) の `/health` が HTTP 200 で、`version` に `<version>` を、`startedAt` に書き戻しのコミットの `date` より後の時刻を返す。Discord に接続していないプロセスも `version` と `startedAt` を 503 で返すので、状態コードも見る。StatefulSet は旧 Pod を止めてから新しい Pod を起動し、新しい Pod の起動に失敗しても前のイメージへ自動では戻らない。切り替わらないときや `/health` が 200 を返さないときは、`kubectl rollout status statefulset/ratatoskr -n personal --timeout=120s` (期限を付けないと準備ができない Pod を待ち続ける) の結果によらず、`kubectl logs -n personal ratatoskr-0` で起動の失敗を調べる。スキーマを上げたリリースでは、マイグレーションの確定後に前のイメージへ戻すと前のバージョンが起動を拒むので、戻さずに直したバージョンを出し直す。
-5. Release の URL をユーザーに報告する
+2. イメージ公開の workflow が成功し、GHCR に `v<version>` のタグがある。
+   リリースコミットの Release の実行を `gh run list --workflow publish-image.yml --event release --commit "$(git rev-parse "v<version>^{commit}")" --json databaseId,status,conclusion` で探し、`gh run watch <databaseId> --exit-status` で終わるまで待つ。
+   `--event release` で絞るのは、同じコミットの手動実行 (コミットの SHA のタグだけを付ける) を取り違えないためである。
+   公開直後は実行が一覧に出るまで数秒かかり、`-L 1` で最新の実行を見ると前回の成功を今回のものと取り違える。空の一覧はまだ始まっていないことを示し、成功を示さない。
+   成功したら、タグの digest を読む。
+
+   ```bash
+   t=$(curl -fsS 'https://ghcr.io/token?scope=repository:atefandrus/ratatoskr:pull' | jq -r .token)
+   curl -fsSI -H "Authorization: Bearer $t" \
+     -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+     https://ghcr.io/v2/atefandrus/ratatoskr/manifests/v<version> | grep -i docker-content-digest
+   ```
+
+3. デプロイ先の切り替わり。
+   `.ops/README.md` を読めたら、そこにある公開後の確認に従う。
+   読めなければ調べず、「イメージは公開した。デプロイ先での切り替わりは確認していない」と報告する。
+   `/health` の `version` は `package.json` の値で、公開したイメージで動いていることの証拠にならないため、これで切り替わりを判定しない。
+   スキーマを上げたリリースでは、マイグレーションの確定後に前のイメージへ戻すと前のバージョンが起動を拒否するので、戻さずに直したバージョンを出し直す。
+4. Release の URL、イメージの digest、切り替わりを確認できたか (確認した手段) をユーザーに報告する。

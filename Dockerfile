@@ -10,11 +10,11 @@ RUN cd /temp/prod && bun install --frozen-lockfile --production --ignore-scripts
 FROM oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a AS release
 WORKDIR /app
 # distroless には bun ユーザーが無いので、slim の bun ユーザーと同じ 1000:1000 を数値で指定する。
-# 本番の Pod も runAsUser / fsGroup に 1000 を指定している
+# Kubernetes で動かすときは runAsUser / fsGroup に 1000 を指定する
 COPY --from=install --chown=1000:1000 /temp/prod/node_modules node_modules
 COPY --chown=1000:1000 src ./src
 COPY --chown=1000:1000 package.json .
-# SQLite の置き場。永続ボリューム (本番では PersistentVolumeClaim) をここへマウントする。
+# SQLite の置き場。永続ボリューム (Kubernetes では PersistentVolumeClaim) をここへマウントする。
 # シェルが無く mkdir できないため、install で作った空ディレクトリを所有者付きで写す
 COPY --from=install --chown=1000:1000 /temp/data /app/data
 

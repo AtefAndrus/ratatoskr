@@ -19,3 +19,4 @@ lefthook.yml
 renovate.json5
 cliff.toml
 data
+.ops

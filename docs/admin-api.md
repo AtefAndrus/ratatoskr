@@ -123,9 +123,9 @@ bun run cli admin /admin/logs "level=warn&lines=100"
 署名を自前で組み立てる形は用意していない。
 `canonicalQuery` はサーバ側で値を decode してから `key` 昇順・同一 `key` 内は `value` 昇順に並べ、`encodeURIComponent` で再エンコードしたものになる。
 `since=2026-09-05T00:00:00Z` のコロンが `%3A` になるといった差まで一致させる必要があり、シェルで組み立てると 401 の原因が署名なのか鍵なのか切り分けられなくなる。
-本番の管理 API は tailnet の中だけに公開しており、宛先は Tailscale の machine 名 `ratatoskr` の HTTPS (`https://ratatoskr.<tailnet の名前>.ts.net`) である。
-コンテナの中からも `kubectl exec -n personal ratatoskr-0 -- bun run src/cli.ts admin <path>` で叩ける。
-本番のイメージはシェルを持たないので、package.json の script を経由する `bun run cli` ではなく `src/cli.ts` を直接実行する。
+管理 API は認証付きでも中身は運用データなので、インターネットに直接出さず、VPN や社内ネットワークなど運用者だけが届く経路に公開する。
+コンテナの中からも `bun run src/cli.ts admin <path>` で叩ける (Kubernetes なら `kubectl exec -n <namespace> <Pod> -- bun run src/cli.ts admin <path>`)。
+公開しているイメージはシェルを持たないので、package.json の script を経由する `bun run cli` ではなく `src/cli.ts` を直接実行する。
 
 ## よくある調査
 
@@ -136,7 +136,7 @@ bun run cli admin /admin/logs "level=warn&lines=100"
 | ある投稿が届かなかった、または遅れた理由 | `/admin/posts/<postId>` | 下の「投稿 1 件をたどる」を参照する |
 | 停止中投稿の補完がどこまで進んだか | `/admin/backlog` の `progress` | `state` が `pending` なら `nextCursor` から再開する。`lastStopReason` は直近ページの保存、429などの取得失敗、既知投稿との重なり、Bottomカーソルの欠落、カーソル循環、固定投稿以外の投稿枠も判別できないエントリも無いページ (`timeline_exhausted`)、投稿枠がすべて `notBefore` より古いページ (`not_before_reached`)、400 ページの上限 (`page_limit_reached`) のいずれで止まったかを示す。`page_limit_reached` では、それより先のページにある停止中の投稿は補完されない。X の応答が変わって終端を判定できなくなった可能性があるので、`/admin/observations/<id>` で直近の補完ページの生応答を確かめる |
 | Discord送信が滞留しているか | `/admin/backlog` の `queue` | `pending` は未送信、`sending` は送信中、`failed` は直近の送信に失敗して再試行を待つ件数である。送信中にプロセスが停止した行は次回起動時に `pending` へ戻る |
-| rate limit に余裕があるか | `/admin/observations` の `rateLimitLimit`、`rateLimitRemaining`、`rateLimitResetAt` | 上限は応答ヘッダから取るので `rateLimitLimit` を見る (2026-09-05 の実測では 500 / 15 分)。`rateLimitRemaining` が `AdaptivePollScheduler` の予約枠 100 に近づくとポーリングが止まるので、そこまでの余裕で判断する |
+| rate limit に余裕があるか | `/admin/observations` の `rateLimitLimit`、`rateLimitRemaining`、`rateLimitResetAt` | 上限は応答ヘッダから取るので `rateLimitLimit` を見る。`rateLimitRemaining` が `AdaptivePollScheduler` の予約枠 100 に近づくとポーリングが止まるので、そこまでの余裕で判断する |
 | 監視対象が分担できているか | `/admin/metrics` の `receivers[].internalPoll.targets` | どの対象も原則 2 台に載る。受信 2 台以下では全員が全対象を持つ。担当がゼロになる受信には認証確認用に 1 件を足すため、対象が受信より少ない構成では 3 台以上に載る対象が出る。X に 3 回続けて拒否された受信がいると、残りの受信はその受信を除いて分け直し、その受信の担当も重ねて持つ。拒否された受信自身の担当は変わらず、成功が 1 回返れば重ねた分は外れる |
 | 受信アカウントの認証が生きているか | `/admin/observations?errors=1` の `responseStatus` と `error` | 401 と 403 は X が資格情報を拒んだことを示す (Cookie の失効が典型だが、それだけとは限らない)。`responseStatus` が `null` で `error` が入っているものは要求が届かなかった側で、認証とは別物 (`The operation timed out.` や `getaddrinfo ETIMEOUT x.com` など文言は一定しない) |
 | X との個別のやり取りを見たいとき | `/admin/exchanges` を `source` で絞る | Cookie を使うのは `x_target_notifications`、`x_push_registration`、`x_tweet_lookup` の 3 つ。`x_internal_api_document` と `x_transaction_pairs` は GitHub からの参照データ取得で、そこの 403 は Cookie とは無関係 |

@@ -28,19 +28,25 @@ DB を読むエンドポイント (`/admin/logs` 以外) は同時に 1 件し�
 `503` の間は 5 秒おきに叩き直す。先に動いている読み取りは最長 20 秒で終わる。
 
 宛先は、空でない環境変数 `ADMIN_BASE_URL`、`.env.local`、`.env` の順に最初に見つかった値で、どれにも無ければ `http://localhost:3000` になる (`src/config/index.ts` の `loadEnvFile`、`src/http/adminClient.ts`)。
-CLI と同じ読み込みで host だけを出し、報告に書く。
+CLI と同じ読み込みで origin (スキーム、host、ポート) だけを出し、報告に書く。
 
 ```bash
-bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(new URL(process.env.ADMIN_BASE_URL || "http://localhost:3000").host)'
+bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(new URL(process.env.ADMIN_BASE_URL || "http://localhost:3000").origin)'
 ```
+
+最初の要求の前に、リポジトリの直下の `.ops/README.md` (デプロイ先に固有の手順。運用者が置き、git の対象外) を読む。
+読めたら、そこが名指すデプロイ先の宛先と origin が一致することを確認し、一致しなければ叩かずにユーザーに知らせる。
+読めなければ、報告に「デプロイ先の手順を読めなかった」と書き、origin がデプロイ先かをユーザーに確認してから叩く。
 
 `curl -s "<宛先>/health"` は認証なしで、動作中の `version`、HTTP サーバーの起動時刻 `startedAt`、受信アカウントごとの AutoPush の接続と最終通知時刻を返す。
 `/admin/logs` (メモリ上の直近 5000 行) と `/admin/metrics` のカウンタは、現在のプロセスの分を返す。
 `/admin/runs` では過去のプロセスの起動時刻、最後に稼働を確認できた時刻、記録できた停止時刻と理由を読める。
 
 再起動の原因を調べるときは、`/admin/runs` の `startedAt` と、前のプロセスの `stoppedAt` または `lastSeenAt` で時刻を絞る。
-その時刻を k8s-cluster-config の履歴にある Talos と Kubernetes の更新、HomeLab の運用ログにある Proxmox ホストの再起動と照合する。
-現存する Pod のコンテナ再起動と終了理由は、k8s-cluster-config の kubeconfig を `--kubeconfig` で指定して `kubectl get pod -n personal` と `kubectl describe pod -n personal <Pod名>` で確認し、kubeconfig の中身は出力しない。
+その時刻を、デプロイ先の基盤の記録 (更新、ホストの再起動) と、今のコンテナの再起動の回数と終了の理由に照らす。
+照らし方はデプロイ先ごとに違い、リポジトリの直下の `.ops/README.md` にある (運用者が置く。git の対象外)。
+読めたらそれに従い、資格情報 (kubeconfig など) の中身は出力しない。
+読めなければ照合はせず、報告に「デプロイ先の手順を読めなかったので、基盤の記録との照合はしていない」と書く。
 
 成功した観測は `RETENTION_DAYS` (既定 30 日)、失敗した観測、Web Push のフレームと通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` (既定 120 日) で整理する。
 生応答本文は `RAW_RETENTION_DAYS` (既定 1 日) で先に削除する。
@@ -98,7 +104,7 @@ Web Push と内部 GraphQL は別々に投稿を拾うので、どちらも見�
 ## 4. 報告
 
 - 確かめた事実 (叩いたエンドポイントと値、コードの `file:line`) と推測を分け、どちらかを明示する。
-- 宛先の host と動作中の版を書く。
+- 宛先の origin と動作中の版を書く。
 - 記録が無いことを、起きなかった証拠にしない。保持期間、前回のプロセス、弾き条件のどれで記録が無いのかを書き、判断できないなら「判断できない」と書く。
 - 届かなかった投稿については (届いた投稿には不要)、直した後に送られるかを次の順に判定して書く。
   1. その投稿先のキュー行が `pending` か `failed` で、投稿先が有効 (`enabled`) なら、取得の状況に関係なく再試行で送られる。バックグラウンドの再試行はキューを一巡処理し終えてから 30 秒待って次の一巡を始める形なので、滞留が多ければ 1 件の再試行まで数分以上かかる。同じ投稿をどちらかの経路が再検出すると、`failed` の行は待たずに投入し直されて送られる (`src/services/deliveryService.ts` の `run`、`src/db/repositories/deliveries.ts` の `listReadyIds`)。`sending` は送信中で、その試行の結果を待つ。どちらも原因を直せば送られるので、手で貼るよう案内しない。
@@ -106,6 +112,6 @@ Web Push と内部 GraphQL は別々に投稿を拾うので、どちらも見�
 - 問いの原因とは別に見つけた異常 (ほかの受信アカウントの認証切れなど) は、原因の説明と混ぜず、別の節に書く。
 - 直す手段を、持ち主ごとに提案する。提案だけにとどめ、実行しない。
   - 投稿先の設定: `/watch add` のどのオプションか (オプションは `src/bot/commands/watch.ts` にある)。既存の投稿先に `/watch add` し直すと、指定した項目が変わり、投稿先が有効になり、`createdAt` は変わらない。設定は意図したものかもしれないので、「〜を送りたいなら」の形で書く。
-  - 受信アカウントの認証: 本番の Pod の中で `bun run src/cli.ts receiver:update <label>` (本番のイメージはシェルを持たず `bun run cli` は動かない。手順は `docs/deployment.md` の「3. 受信アカウントの登録」)。
+  - 受信アカウントの認証: 動作中のコンテナの中で `bun run src/cli.ts receiver:update <label>` (公開しているイメージはシェルを持たず `bun run cli` は動かない。手順は `docs/deployment.md` の「3. 受信アカウントの登録」、デプロイ先での入り方は `.ops/README.md`)。
   - Discord のチャンネルや Bot のロールの権限: そのサーバーの管理者。
   - コードの不具合: その箇所。
