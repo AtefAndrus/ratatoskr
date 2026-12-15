@@ -23,6 +23,8 @@ fi
 # ファイルを書き換える前に比較の基準を決め、ここで失敗しても作業ツリーを汚さない
 prev=$(git describe --tags --abbrev=0) || fail "HEAD から辿れるリリースタグが無い (shallow clone なら git fetch --unshallow する)"
 
+# Renovate が依存を自動でマージした後は手元の node_modules が古く、check が道具の欠落で落ちる
+bun install --frozen-lockfile
 bun run check
 
 bun pm pkg set "version=$version" >/dev/null

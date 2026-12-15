@@ -27,7 +27,7 @@
     "eslint/no-unmodified-loop-condition": "off",
     "oxc/no-map-spread": "off"
   },
-  "ignorePatterns": ["node_modules/", "dist/", "data/", "coverage/"],
+  "ignorePatterns": ["node_modules/", "dist/", "data/", "coverage/", ".claude/"],
   "overrides": [
     {
       "files": ["src/cli.ts", "src/utils/logger.ts"],
