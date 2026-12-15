@@ -11,5 +11,13 @@
   "sortImports": true,
   "sortPackageJson": true,
   // Markdown は markdownlint-cli2 が整形するため対象外にする
-  "ignorePatterns": ["node_modules/", "dist/", "data/", "coverage/", "bun.lock", "**/*.md"],
+  "ignorePatterns": [
+    "node_modules/",
+    "dist/",
+    "data/",
+    "coverage/",
+    ".claude/",
+    "bun.lock",
+    "**/*.md",
+  ],
 }

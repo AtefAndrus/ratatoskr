@@ -20,7 +20,7 @@ GitHub Release の公開を契機に `.github/workflows/publish-image.yml` が G
 bun run release:prepare <version>
 ```
 
-main が origin/main と一致しクリーンであることを確かめ、`bun run check` を通してから、`package.json` の version と CHANGELOG.md を更新する。
+main が origin/main と一致しクリーンであることを確かめ、依存を `bun.lock` どおりに入れ直して `bun run check` を通してから、`package.json` の version と CHANGELOG.md を更新する。
 最後に、前回のタグから `src/db/schema.ts`、`src/config/`、`Dockerfile`、`docs/deployment.md` に入った差分の統計を出す。
 
 `git diff` で、`package.json` は version の 1 行だけが変わり、CHANGELOG.md の先頭見出しが `## [<version>]` であることを確認する。
