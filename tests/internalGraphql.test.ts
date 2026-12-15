@@ -342,49 +342,106 @@ describe("X 内部 GraphQL", () => {
     expect(JSON.parse(requested!.searchParams.get("variables")!)).toMatchObject({ userId: "42" });
   });
 
-  test("404 を返された transaction pair は、同じ設定を使う全クライアントで選ばなくなる", async () => {
+  test("404 を返された pair は、同じ設定を使う全クライアントで選ばず、設定が替わると戻る", async () => {
     const used: string[] = [];
-    const fetchImplementation = pairRecordingFetch(used, new Set(["AQID"]));
-    const configuration = pairConfiguration();
-    const first = new XInternalGraphqlClient(
-      { authToken: "a", csrfToken: "c", bearerToken: "b" },
-      async () => configuration,
-      fetchImplementation,
-      () => 0,
+    const fetchImplementation = pairRecordingFetch(used, (_operation, verification) =>
+      verification === "AQID" ? 404 : 200,
     );
-    const second = new XInternalGraphqlClient(
-      { authToken: "a", csrfToken: "c", bearerToken: "b" },
-      async () => configuration,
-      fetchImplementation,
-      () => 0,
-    );
-    const refreshed = new XInternalGraphqlClient(
-      { authToken: "a", csrfToken: "c", bearerToken: "b" },
-      pairConfiguration(),
-      fetchImplementation,
-      () => 0,
-    );
+    let configuration = pairConfiguration();
+    const first = pairClient(async () => configuration, fetchImplementation, [0]);
+    const second = pairClient(async () => configuration, fetchImplementation, [0]);
 
     expect((await first.fetchUserTweetsAndReplies(target)).responseStatus).toBe(404);
     expect((await second.fetchUserTweetsAndReplies(target)).responseStatus).toBe(200);
-    expect((await first.fetchTweetResult("1")).responseStatus).toBe(200);
-    expect((await refreshed.fetchUserTweetsAndReplies(target)).responseStatus).toBe(404);
-    expect(used).toEqual(["AQID", "BAUG", "BAUG", "AQID"]);
+    configuration = pairConfiguration();
+    expect((await first.fetchUserTweetsAndReplies(target)).responseStatus).toBe(404);
+    expect(used).toEqual(["AQID", "BAUG", "AQID"]);
   });
 
-  test("すべての pair が 404 を返されたら、どの pair も外さずに選び直す", async () => {
+  test("404 以外の失敗では pair を外さない", async () => {
     const used: string[] = [];
-    const client = new XInternalGraphqlClient(
-      { authToken: "a", csrfToken: "c", bearerToken: "b" },
+    const client = pairClient(
       pairConfiguration(),
-      pairRecordingFetch(used, new Set(["AQID", "BAUG"])),
-      () => 0,
+      pairRecordingFetch(used, () => 429),
+      [0],
+    );
+
+    await client.fetchUserTweetsAndReplies(target);
+    await client.fetchUserTweetsAndReplies(target);
+    expect(used).toEqual(["AQID", "AQID"]);
+  });
+
+  test("本文を読めない 404 でも pair を外し、転送先の 404 では外さない", async () => {
+    const used: string[] = [];
+    const brokenBody = pairClient(
+      pairConfiguration(),
+      pairRecordingFetch(
+        used,
+        () => 200,
+        (verification) =>
+          verification === "AQID"
+            ? new Response(
+                new ReadableStream({
+                  start(controller) {
+                    controller.error(new Error("cut"));
+                  },
+                }),
+                { status: 404 },
+              )
+            : null,
+      ),
+      [0],
+    );
+    expect((await brokenBody.fetchUserTweetsAndReplies(target)).responseStatus).toBe(404);
+    await brokenBody.fetchUserTweetsAndReplies(target);
+
+    const redirected = pairClient(
+      pairConfiguration(),
+      pairRecordingFetch(
+        used,
+        () => 200,
+        () => {
+          const response = new Response("{}", { status: 404 });
+          Object.defineProperty(response, "redirected", { value: true });
+          return response;
+        },
+      ),
+      [0],
+    );
+    await redirected.fetchUserTweetsAndReplies(target);
+    await redirected.fetchUserTweetsAndReplies(target);
+    expect(used).toEqual(["AQID", "BAUG", "AQID", "AQID"]);
+  });
+
+  test("すべての pair が 404 を返されたら、その操作で外した pair をすべて戻す", async () => {
+    const used: string[] = [];
+    const client = pairClient(
+      pairConfiguration(),
+      pairRecordingFetch(used, () => 404),
+      [0, 0, 0.99],
     );
 
     for (let index = 0; index < 3; index += 1) {
-      expect((await client.fetchUserTweetsAndReplies(target)).responseStatus).toBe(404);
+      await client.fetchUserTweetsAndReplies(target);
     }
-    expect(used).toEqual(["AQID", "BAUG", "AQID"]);
+    expect(used).toEqual(["AQID", "BAUG", "BAUG"]);
+  });
+
+  test("ある操作で全 pair が 404 になっても、別の操作で外した pair は戻さない", async () => {
+    const used: string[] = [];
+    const client = pairClient(
+      pairConfiguration(),
+      pairRecordingFetch(used, (operation, verification) =>
+        operation === "TweetResultByRestId" || verification === "AQID" ? 404 : 200,
+      ),
+      [0],
+    );
+
+    await client.fetchUserTweetsAndReplies(target);
+    await client.fetchTweetResult("1");
+    await client.fetchTweetResult("1");
+    expect((await client.fetchUserTweetsAndReplies(target)).responseStatus).toBe(200);
+    expect(used).toEqual(["AQID", "AQID", "BAUG", "BAUG"]);
   });
 
   test("クライアントは補完の完了判定に使う投稿枠と判別できないエントリを解析結果から渡す", async () => {
@@ -521,14 +578,38 @@ function pairConfiguration() {
   };
 }
 
-/** transaction ID から verification を復元して記録し、`rejected` に含まれるものには 404 を返す。 */
-function pairRecordingFetch(used: string[], rejected: Set<string>): typeof fetch {
-  return (async (_input: string | URL | Request, init?: RequestInit) => {
+function pairClient(
+  configuration: ConstructorParameters<typeof XInternalGraphqlClient>[1],
+  fetchImplementation: typeof fetch,
+  randoms: number[],
+): XInternalGraphqlClient {
+  let index = 0;
+  return new XInternalGraphqlClient(
+    { authToken: "a", csrfToken: "c", bearerToken: "b" },
+    configuration,
+    fetchImplementation,
+    () => randoms[Math.min(index++, randoms.length - 1)]!,
+  );
+}
+
+/**
+ * transaction ID から verification を復元して記録し、操作と verification から決めた状態で応答する。
+ * `override` が応答を返したときはそれを使う。
+ */
+function pairRecordingFetch(
+  used: string[],
+  status: (operation: string, verification: string) => number,
+  override: (verification: string) => Response | null = () => null,
+): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
     const header = new Headers(init?.headers).get("x-client-transaction-id")!;
     const bytes = Buffer.from(header, "base64");
     const plain = [...bytes.subarray(1)].map((byte) => byte ^ bytes[0]!);
     const verification = Buffer.from(plain.slice(0, plain.length - 21)).toString("base64");
     used.push(verification);
-    return new Response("{}", { status: rejected.has(verification) ? 404 : 200 });
+    const operation = new URL(String(input)).pathname.split("/").at(-1)!;
+    return (
+      override(verification) ?? new Response("{}", { status: status(operation, verification) })
+    );
   }) as typeof fetch;
 }

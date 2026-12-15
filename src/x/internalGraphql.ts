@@ -98,22 +98,47 @@ export interface ExchangeRecorder {
  * それを引いた要求だけが失敗し続けるので、設定を取り直して pair 一覧が替わるまで選ばない。
  * pair 一覧の配列を鍵にするのは、受信アカウントごとのクライアントが同じ設定を共有し、
  * 1 台が見つけた pair を全員が避けられるようにするため。
+ * 操作ごとに分けるのは、片方の操作の query ID だけが失効して全 pair が 404 になったとき、
+ * 下の全部戻す処理がもう一方の操作で外した pair まで戻さないようにするため。
  */
-const rejectedPairs = new WeakMap<readonly TransactionPair[], Set<TransactionPair>>();
+const rejectedPairs = new WeakMap<
+  readonly TransactionPair[],
+  Map<OperationName, Set<TransactionPair>>
+>();
 
-function choosePair(pairs: readonly TransactionPair[], random: () => number): TransactionPair {
-  const rejected = rejectedPairs.get(pairs);
-  const candidates =
-    rejected === undefined ? pairs : pairs.filter((candidate) => !rejected.has(candidate));
+function rejectedPairsFor(
+  pairs: readonly TransactionPair[],
+  operation: OperationName,
+): Set<TransactionPair> {
+  let byOperation = rejectedPairs.get(pairs);
+  if (byOperation === undefined) {
+    byOperation = new Map();
+    rejectedPairs.set(pairs, byOperation);
+  }
+  let rejected = byOperation.get(operation);
+  if (rejected === undefined) {
+    rejected = new Set();
+    byOperation.set(operation, rejected);
+  }
+  return rejected;
+}
+
+function choosePair(
+  pairs: readonly TransactionPair[],
+  operation: OperationName,
+  random: () => number,
+): TransactionPair {
+  const rejected = rejectedPairsFor(pairs, operation);
+  const candidates = pairs.filter((candidate) => !rejected.has(candidate));
   return candidates[Math.floor(random() * candidates.length)]!;
 }
 
-function rejectPair(pairs: readonly TransactionPair[], pair: TransactionPair): void {
-  let rejected = rejectedPairs.get(pairs);
-  if (rejected === undefined) {
-    rejected = new Set();
-    rejectedPairs.set(pairs, rejected);
-  }
+function rejectPair(
+  pairs: readonly TransactionPair[],
+  operation: OperationName,
+  pair: TransactionPair,
+): void {
+  const rejected = rejectedPairsFor(pairs, operation);
   if (rejected.has(pair)) return;
   rejected.add(pair);
   metrics.increment("internal.pair_rejected");
@@ -121,6 +146,7 @@ function rejectPair(pairs: readonly TransactionPair[], pair: TransactionPair): v
   // 外したままにすると選べる pair が無くなり、設定を取り直すまで取得を止めることになる。
   if (rejected.size >= pairs.length) rejected.clear();
   logger.warn("Transaction pair rejected", {
+    operation,
     verification: pair.verification.slice(0, 16),
     rejected: rejected.size,
     pairs: pairs.length,
@@ -224,7 +250,7 @@ export class XInternalGraphqlClient {
     url.searchParams.set("variables", JSON.stringify(input.variables));
     url.searchParams.set("features", JSON.stringify(operation.features));
     url.searchParams.set("fieldToggles", JSON.stringify(input.fieldToggles));
-    const pair = choosePair(configuration.pairs, this.random);
+    const pair = choosePair(configuration.pairs, input.operation, this.random);
     let transactionId: string | null = null;
     let responseStatus: number | null = null;
     let responseText: string | null = null;
@@ -250,12 +276,15 @@ export class XInternalGraphqlClient {
         signal: AbortSignal.timeout(20_000),
       });
       responseStatus = response.status;
+      // 転送先の 404 は、この要求に付けた transaction ID を X が拒否したことを示さないので数えない。
+      if (response.status === 404 && !response.redirected) {
+        rejectPair(configuration.pairs, input.operation, pair);
+      }
       responseText = await response.text();
       rateLimitLimit = parseIntegerHeader(response.headers.get("x-rate-limit-limit"));
       rateLimitRemaining = parseIntegerHeader(response.headers.get("x-rate-limit-remaining"));
       rateLimitResetAt = parseResetHeader(response.headers.get("x-rate-limit-reset"));
       if (!response.ok) error = `X内部GraphQL APIがHTTP ${response.status}を返しました`;
-      if (response.status === 404) rejectPair(configuration.pairs, pair);
     } catch (requestFailure) {
       error = errorMessage(requestFailure);
     }
