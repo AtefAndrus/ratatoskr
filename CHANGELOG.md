@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.9.0] - 2026-12-15
+
+
+### Added
+
+- 古い記録、再起動、pair ごとの失敗を監査で確認できるようにする (#106)
+
+
 ## [0.8.10] - 2026-12-15
 
 
@@ -343,6 +351,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.9.0]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.10...v0.9.0
 [0.8.10]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.8...v0.8.9
 [0.8.8]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.7...v0.8.8
