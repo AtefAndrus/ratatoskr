@@ -47,7 +47,7 @@ docker run -d --name ratatoskr --restart unless-stopped \
 定義には次を含める。
 
 - `replicas: 1` の StatefulSet。旧 Pod が終わってから新しい Pod を起動するので、更新のたびに短い停止がある。Deployment の `spec.strategy.type: Recreate` も更新では旧 Pod の終了を待つが、Pod を手で消したときは旧 Pod の終了を待たずに代わりの Pod を作るので、同じ Token で 2 つのプロセスが接続しうる。
-- `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` (StorageClass の `reclaimPolicy`) を `Retain` にする。SQLite は WAL を使うので、NFS のようなネットワークのファイルシステムではなく、ノードのローカルのディスクかブロックストレージを使う。
+- `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` (StorageClass の `reclaimPolicy`) を `Retain` にする。`fsGroup` で所有者を変えられないボリューム (`hostPath` など) では、UID 1000 が書き込めるようにマウント元の所有者を合わせる。SQLite は WAL を使うので、NFS のようなネットワークのファイルシステムではなく、ノードのローカルのディスクかブロックストレージを使う。
 - Pod の `securityContext` で `runAsUser: 1000`、`runAsGroup: 1000`、`fsGroup: 1000`。
 - 環境変数を入れた Secret を `envFrom` で読む。
 - `/health` の readinessProbe。HTTP サーバーは起動時のマイグレーションの後に起動するので、マイグレーションの長いリリースでは起動から応答まで時間がかかる。livenessProbe や startupProbe を置くなら、その間に再起動させない猶予を持たせる。
@@ -90,7 +90,7 @@ GitHub Release を公開すると、`.github/workflows/publish-image.yml` がイ
 デプロイ先では、そのタグと digest にイメージを替えて起動し直す。
 手で替えるほか、Kubernetes では GitOps の image automation で、`v<major>.<minor>.<patch>` の形のタグのうち semver で最も新しいものと、その digest を定義へ書き戻させることもできる。
 
-公開したイメージに切り替わったかは、デプロイ先で動いているコンテナのイメージの digest が、公開したタグの digest と一致することで確認する。
+公開したイメージに切り替わったかは、デプロイ先で動いているコンテナのイメージの manifest の digest が、公開したタグの digest (レジストリが返す `Docker-Content-Digest`) と一致することで確認する。Docker ではイメージ ID ではなく、`docker image inspect` の `RepoDigests` の `ghcr.io/atefandrus/ratatoskr@sha256:...` を比べる。Kubernetes では Pod の `status.containerStatuses[].imageID` を比べる。
 `/health` は、HTTP 200 で新しい `version` を返せば、新しいバージョンのプロセスが Discord に接続して動いていることを示す。`version` は `package.json` の値なので、同じバージョン番号で作った別のイメージと区別しない。
 Discord に接続していないプロセスも `version` と `startedAt` を HTTP 503 で返すので、状態コードも見る。
 
