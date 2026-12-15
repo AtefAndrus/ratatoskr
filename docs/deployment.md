@@ -17,7 +17,7 @@ ratatoskr は、Release の公開で GHCR (`ghcr.io/atefandrus/ratatoskr`) へ�
 - プロセスは UID 1000、GID 1000 で動く。
 - SQLite の置き場は `/app/data` (`DATABASE_PATH` は `/app/data/ratatoskr.db` に設定済み)。
 - `/health` と `/admin/*` は 3000 番ポート (`HEALTH_PORT` の既定値) で待ち受ける。Dockerfile の `HEALTHCHECK` も 3000 番の `/health` を見るので、コンテナの中では `HEALTH_PORT` を変えず、外へ出すポートはポートの転送や Service で変える。
-- distroless でシェルを持たない。コンテナの中で CLI を使うときは、package.json の script を実行する `bun run cli` が `MissingShell` で失敗するので、`bun run src/cli.ts` を直接実行する。
+- distroless でシェルを持たない。コンテナの中で CLI を使うときは、package.json の script を実行する `bun run cli` が `MissingShell` で失敗するので、`bun run src/cli.ts` を直接実行する。起動コマンドや probe を上書きするときも、シェルを経由する形 (`sh -c` など) は使えない。
 
 どこで動かす場合も、次を守る。
 
@@ -30,7 +30,7 @@ ratatoskr は、Release の公開で GHCR (`ghcr.io/atefandrus/ratatoskr`) へ�
 環境変数をファイル (「2. 永続ボリュームと環境変数」) に書き、名前付きボリュームを `/app/data` にマウントする。
 環境変数のファイルは Token と鍵を含むので、リポジトリの checkout の外に置き、所有者だけが読めるようにする。
 名前付きボリュームは初回のマウントでイメージの `/app/data` の所有者を引き継ぐ。
-ホストのディレクトリをマウントするときは、所有者を UID 1000 にしておく。
+ホストのディレクトリをマウントするときは、コンテナの中の UID 1000 が書き込めるようにする。rootless Docker や `userns-remap` では、コンテナの中の UID 1000 はホストの別の UID に対応する。
 
 ```bash
 docker run -d --name ratatoskr --restart unless-stopped \
@@ -90,7 +90,7 @@ GitHub Release を公開すると、`.github/workflows/publish-image.yml` がイ
 デプロイ先では、そのタグと digest にイメージを替えて起動し直す。
 手で替えるほか、Kubernetes では GitOps の image automation で、`v<major>.<minor>.<patch>` の形のタグのうち semver で最も新しいものと、その digest を定義へ書き戻させることもできる。
 
-公開したイメージに切り替わったかは、デプロイ先で動いているコンテナのイメージの manifest の digest が、公開したタグの digest (レジストリが返す `Docker-Content-Digest`) と一致することで確認する。Docker ではイメージ ID ではなく、`docker image inspect` の `RepoDigests` の `ghcr.io/atefandrus/ratatoskr@sha256:...` を比べる。Kubernetes では Pod の `status.containerStatuses[].imageID` を比べる。
+公開したイメージに切り替わったかは、デプロイ先で動いているコンテナのイメージの manifest の digest が、公開したタグの digest (レジストリが返す `Docker-Content-Digest`) と一致することで確認する。Docker ではイメージ ID ではなく、`docker image inspect` の `RepoDigests` の `ghcr.io/atefandrus/ratatoskr@sha256:...` を比べる。Kubernetes では Pod の `status.containerStatuses[].imageID` が `ghcr.io/atefandrus/ratatoskr@sha256:...` の形ならその digest を比べる。コンテナランタイムによってはイメージ設定の digest を返し、そのときは manifest の digest と一致しない。
 `/health` は、HTTP 200 で新しい `version` を返せば、新しいバージョンのプロセスが Discord に接続して動いていることを示す。`version` は `package.json` の値なので、同じバージョン番号で作った別のイメージと区別しない。
 Discord に接続していないプロセスも `version` と `startedAt` を HTTP 503 で返すので、状態コードも見る。
 
