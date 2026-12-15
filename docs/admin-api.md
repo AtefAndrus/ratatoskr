@@ -124,7 +124,7 @@ bun run cli admin /admin/logs "level=warn&lines=100"
 `canonicalQuery` はサーバ側で値を decode してから `key` 昇順・同一 `key` 内は `value` 昇順に並べ、`encodeURIComponent` で再エンコードしたものになる。
 `since=2026-09-05T00:00:00Z` のコロンが `%3A` になるといった差まで一致させる必要があり、シェルで組み立てると 401 の原因が署名なのか鍵なのか切り分けられなくなる。
 管理 API は認証付きでも中身は運用データなので、インターネットに直接出さず、VPN や社内ネットワークなど運用者だけが届く経路に公開する。
-コンテナの中からも `bun run src/cli.ts admin <path>` で叩ける (Kubernetes なら `kubectl exec <Pod> -- bun run src/cli.ts admin <path>`)。
+コンテナの中からも `bun run src/cli.ts admin <path>` で叩ける (Kubernetes なら `kubectl exec -n <namespace> <Pod> -- bun run src/cli.ts admin <path>`)。
 公開しているイメージはシェルを持たないので、package.json の script を経由する `bun run cli` ではなく `src/cli.ts` を直接実行する。
 
 ## よくある調査

@@ -77,7 +77,7 @@ CLI は Cookie を非表示入力で受け取るので、端末を割り当て�
 
 ```bash
 docker exec -it ratatoskr bun run src/cli.ts receiver:add main
-kubectl exec -it <Pod> -- bun run src/cli.ts receiver:add main
+kubectl exec -it -n <namespace> <Pod> -- bun run src/cli.ts receiver:add main
 ```
 
 1 分以内にログへ `AutoPush subscription created` と `Web Push subscription registered with X` が出れば、購読の作成と X への登録が済んでいる。
