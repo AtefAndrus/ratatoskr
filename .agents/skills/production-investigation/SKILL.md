@@ -39,8 +39,10 @@ bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(n
 `/admin/runs` では過去のプロセスの起動時刻、最後に稼働を確認できた時刻、記録できた停止時刻と理由を読める。
 
 再起動の原因を調べるときは、`/admin/runs` の `startedAt` と、前のプロセスの `stoppedAt` または `lastSeenAt` で時刻を絞る。
-その時刻を k8s-cluster-config の履歴にある Talos と Kubernetes の更新、HomeLab の運用ログにある Proxmox ホストの再起動と照合する。
-現存する Pod のコンテナ再起動と終了理由は、k8s-cluster-config の kubeconfig を `--kubeconfig` で指定して `kubectl get pod -n personal` と `kubectl describe pod -n personal <Pod名>` で確認し、kubeconfig の中身は出力しない。
+その時刻を、デプロイ先の基盤の記録 (更新、ホストの再起動) と、今のコンテナの再起動の回数と終了の理由に照らす。
+照らし方はデプロイ先ごとに違い、リポジトリの直下の `.ops/README.md` にある (運用者が置く。git の対象外)。
+読めたらそれに従い、資格情報 (kubeconfig など) の中身は出力しない。
+読めなければ照合はせず、報告に「デプロイ先の手順を読めなかったので、基盤の記録との照合はしていない」と書く。
 
 成功した観測は `RETENTION_DAYS` (既定 30 日)、失敗した観測、Web Push のフレームと通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` (既定 120 日) で整理する。
 生応答本文は `RAW_RETENTION_DAYS` (既定 1 日) で先に削除する。
@@ -106,6 +108,6 @@ Web Push と内部 GraphQL は別々に投稿を拾うので、どちらも見�
 - 問いの原因とは別に見つけた異常 (ほかの受信アカウントの認証切れなど) は、原因の説明と混ぜず、別の節に書く。
 - 直す手段を、持ち主ごとに提案する。提案だけにとどめ、実行しない。
   - 投稿先の設定: `/watch add` のどのオプションか (オプションは `src/bot/commands/watch.ts` にある)。既存の投稿先に `/watch add` し直すと、指定した項目が変わり、投稿先が有効になり、`createdAt` は変わらない。設定は意図したものかもしれないので、「〜を送りたいなら」の形で書く。
-  - 受信アカウントの認証: 本番の Pod の中で `bun run src/cli.ts receiver:update <label>` (本番のイメージはシェルを持たず `bun run cli` は動かない。手順は `docs/deployment.md` の「3. 受信アカウントの登録」)。
+  - 受信アカウントの認証: 動作中のコンテナの中で `bun run src/cli.ts receiver:update <label>` (公開しているイメージはシェルを持たず `bun run cli` は動かない。手順は `docs/deployment.md` の「3. 受信アカウントの登録」、デプロイ先での入り方は `.ops/README.md`)。
   - Discord のチャンネルや Bot のロールの権限: そのサーバーの管理者。
   - コードの不具合: その箇所。
