@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.8.10] - 2026-12-15
+
+
+### Dependencies
+
+- Update all non-major dependencies (#91)
+- Update oxc toolchain (#92)
+- Update zizmor (#93)
+- Update all non-major dependencies (#95)
+- Update oxc toolchain (#96)
+- Update all non-major dependencies (#97)
+- Update bun toolchain to v1.4.5 (#98)
+- Update all non-major dependencies (#99)
+- Update zizmor (#101)
+- Update all non-major dependencies (#102)
+- Update all non-major dependencies (#103)
+
+
+### Documentation
+
+- 本番を talos2 の Kubernetes に移し、Coolify のデプロイを外す (#86)
+- リリース手順と AGENTS.md を Flux による本番のデプロイに合わせる (#87)
+- 管理 API の tailnet の宛先を ratatoskr に改める (#88)
+
+
+### Fixed
+
+- 404 が返った transaction pair を辞書の取り直しまで使わない (#105)
+
+
 ## [0.8.9] - 2026-10-29
 
 
@@ -313,6 +343,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.8.10]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.9...v0.8.10
 [0.8.9]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.8...v0.8.9
 [0.8.8]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.7...v0.8.8
 [0.8.7]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.6...v0.8.7
