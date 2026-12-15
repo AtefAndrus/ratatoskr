@@ -33,13 +33,14 @@ ratatoskr は、Release の公開で GHCR (`ghcr.io/atefandrus/ratatoskr`) へ�
 ホストのディレクトリをマウントするときは、コンテナの中の UID 1000 が書き込めるようにする。rootless Docker や `userns-remap` では、コンテナの中の UID 1000 はホストの別の UID に対応する。
 
 ```bash
-docker run -d --name ratatoskr --restart unless-stopped \
+docker run -d --name ratatoskr --restart unless-stopped --stop-timeout 30 \
   --env-file /etc/ratatoskr/ratatoskr.env \
   -v ratatoskr-data:/app/data \
   -p 127.0.0.1:3000:3000 \
   ghcr.io/atefandrus/ratatoskr:v<version>@sha256:<digest>
 ```
 
+停止のときは送信中の処理と埋め込みの修復を待ってから終わるので、既定の 10 秒より長い停止の猶予 (`--stop-timeout`) を付ける。
 更新するときは、古いコンテナを止めて消してから、新しい tag と digest で同じコマンドを実行する。
 
 ### Kubernetes で動かす
