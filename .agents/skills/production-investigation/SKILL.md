@@ -86,6 +86,7 @@ URL の `/status/` の後ろの数字を投稿 ID として `bun run cli admin /
 
 問いに合わせて `docs/admin-api.md` の「よくある調査」の表から見る場所を選ぶ。
 投稿が見えていないときは、少なくとも次を投稿時刻の前後で確かめる。
+観測の一覧の `until` は 2 節と同じく、最初は投稿時刻の 1 時間後にし、遅れた取得や補完を調べるときは後ろへ広げる。
 
 - 監視対象を担当する受信アカウント (`/admin/metrics` の `receivers[].internalPoll.targets`)。
 - その受信アカウントの認証 (`/admin/observations?errors=1&until=<調べる範囲の終わりの時刻>&limit=1000` の `responseStatus` と `error`)。同じ受信アカウントが同じ時間帯にほかの対象では成功しているなら、Cookie の失効とは決めず、その対象と受信アカウントの関係 (非公開化、ブロックなど) を疑う。
