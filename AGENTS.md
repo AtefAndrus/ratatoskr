@@ -42,7 +42,7 @@ bun test             # bun:test
 - 受信アカウントの追加・削除と認証情報の更新は `ReceiverSupervisor` が 1 分ごとに DB を読み直して反映する。認証情報は実行中のループが起動時の値を握るため、指紋の変化を見てそのループだけ張り直す。
 - 認証切れは X が 401/403 を返し続けるだけでプロセスが止まらず、配信だけが静かに落ちる。連続 3 回の失敗で `ADMIN_ALERT_CHANNEL_ID` へ通知する。応答が返らなかった取得は成否のどちらにも数えない (瞬断で誤通知にも取り逃がしにもなるため)。
 - 内部 GraphQL の query ID と feature 一覧は fa0311/TwitterInternalAPIDocument から 6 時間 TTL で取得し、取得失敗時は前回値を使い続ける。
-- transaction ID の素材の pair 辞書 (fa0311/x-client-transaction-pair-dict) には、X が受け付けなくなった pair が混ざることがある。その pair を引いた要求だけが 404 になり (一度起きると何時間も続き、その間は要求の一部が失敗し続ける)、ほかの pair は成功するので、404 を返された pair (転送先の 404 は除く) は辞書を取り直すまで、その操作 (通常取得と補完が使う UserTweetsAndReplies か、投稿照会の TweetResultByRestId) では全受信アカウントで選ばない。ある操作ですべての pair が 404 になったときは、原因は pair ではない (その操作の query ID の失効など) とみなし、その操作で外した pair を戻す。
+- transaction ID の素材の pair 辞書 (fa0311/x-client-transaction-pair-dict) には、X が受け付けなくなった pair が混ざることがある。その pair を引いた要求だけが 404 になり (一度起きると辞書を取り直すまで、その pair を引いた要求が失敗し続ける)、ほかの pair は成功するので、404 を返された pair (転送先の 404 は除く) は辞書を取り直すまで、その操作 (通常取得と補完が使う UserTweetsAndReplies か、投稿照会の TweetResultByRestId) では全受信アカウントで選ばない。ある操作ですべての pair が 404 になったときは、原因は pair ではない (その操作の query ID の失効など) とみなし、その操作で外した pair を戻す。
 - PoC 実測で GraphQL の生応答は 1 件 200KB あるため、AutoPush や外部とのやり取りも含めて生応答本文を `RAW_RETENTION_DAYS` で先に削除する。
 - 成功した GraphQL 観測は `RETENTION_DAYS`、失敗した観測、Web Push のフレームと通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` で整理する。
 - `process_runs` は監査のためだけの記録なので、書き込みに失敗しても警告を出して中継を続ける。

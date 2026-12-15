@@ -46,7 +46,7 @@ docker run -d --name ratatoskr --restart unless-stopped \
 
 定義には次を含める。
 
-- `replicas: 1` の StatefulSet (または `spec.strategy.type: Recreate` の Deployment)。旧 Pod を止めてから新しい Pod を起動するので、更新のたびに短い停止がある。
+- `replicas: 1` の StatefulSet。旧 Pod が終わってから新しい Pod を起動するので、更新のたびに短い停止がある。Deployment の `spec.strategy.type: Recreate` も更新では旧 Pod の終了を待つが、Pod を手で消したときは旧 Pod の終了を待たずに代わりの Pod を作るので、同じ Token で 2 つのプロセスが接続しうる。
 - `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` (StorageClass の `reclaimPolicy`) を `Retain` にする。
 - Pod の `securityContext` で `runAsUser: 1000`、`runAsGroup: 1000`、`fsGroup: 1000`。
 - 環境変数を入れた Secret を `envFrom` で読む。
