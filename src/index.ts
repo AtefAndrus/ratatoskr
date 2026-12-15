@@ -166,5 +166,7 @@ async function bootstrap(): Promise<void> {
 
 bootstrap().catch((error: unknown) => {
   logger.error("ratatoskr failed to start", { error });
-  process.exitCode = 1;
+  // exitCode だけでは、監視のタイマー、Discord の接続、HTTP サーバーが残ってプロセスが終わらず、
+  // 中継しないまま動き続ける (起動後に受信の監督が例外で終わった場合も同じ)。終了してコンテナを起動し直させる。
+  process.exit(1);
 });

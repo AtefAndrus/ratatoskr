@@ -59,7 +59,7 @@ bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(n
 
 URL の `/status/` の後ろの数字を投稿 ID として `bun run cli admin /admin/posts/<id> "limit=1000"` を叩く。
 観測の行は全監視対象をまとめて古い順に `limit` 件だけ返る。
-`observations.count` が `sightings` の件数より多いときは、調べたい対象の観測が欠けている可能性があるので、`/admin/observations?target=<handle>&limit=1000` から投稿時刻より後の観測を選び、`/admin/observations/<id>` の `posts` で補う。補いきれなければ、その対象が見ていたかは判断できないと書く。
+`observations.count` が `sightings` の件数より多いときは、調べたい対象の観測が欠けている可能性があるので、`/admin/observations?target=<handle>&until=<投稿時刻の 1 時間後>&limit=1000` から投稿時刻より後の観測を選び (`until` は投稿時刻の直後まで読み届かせるためで、足りなければ続きのページを読む)、`/admin/observations/<id>` の `posts` で補う。補いきれなければ、その対象が見ていたかは判断できないと書く。
 応答の読み方と、投稿先が投稿を弾く条件は `docs/admin-api.md` の「投稿 1 件をたどる」にある。
 `routes` はすべての投稿先を返すので、`routes[].handle` で調べたい監視対象の投稿先を選ぶ。
 
@@ -88,8 +88,8 @@ URL の `/status/` の後ろの数字を投稿 ID として `bun run cli admin /
 投稿が見えていないときは、少なくとも次を投稿時刻の前後で確かめる。
 
 - 監視対象を担当する受信アカウント (`/admin/metrics` の `receivers[].internalPoll.targets`)。
-- その受信アカウントの認証 (`/admin/observations?errors=1` の `responseStatus` と `error`)。同じ受信アカウントが同じ時間帯にほかの対象では成功しているなら、Cookie の失効とは決めず、その対象と受信アカウントの関係 (非公開化、ブロックなど) を疑う。
-- 取得の間隔 (`/admin/observations?target=<handle>&limit=1000` の `receiverLabel` ごとの `fetchedAt`)。
+- その受信アカウントの認証 (`/admin/observations?errors=1&until=<投稿時刻の 1 時間後>&limit=1000` の `responseStatus` と `error`)。同じ受信アカウントが同じ時間帯にほかの対象では成功しているなら、Cookie の失効とは決めず、その対象と受信アカウントの関係 (非公開化、ブロックなど) を疑う。
+- 取得の間隔 (`/admin/observations?target=<handle>&until=<投稿時刻の 1 時間後>&limit=1000` の `receiverLabel` ごとの `fetchedAt`)。
 - Web Push の受信 (`/health` の `autopushConnected` と `lastNotificationAt`、`/admin/notifications`)。Web Push は全受信アカウントが全対象の通知を受けるので、ある受信アカウントで 1 つの対象の通知だけが止まったときの手がかりには、`/admin/logs` のその受信アカウントとその対象の `Target configuration failed`、`/admin/notifications` の `kind=malformed` と `kind=other` の行、`targetHandle` が `null` の行 (監視対象を特定できなかった通知) がある。手がかりから理由を決められなければ、X 側でその受信アカウントの通知設定を確かめるよう提案する。ある受信アカウントで全対象の通知が止まり、同じころから内部 GraphQL も 401 なら、同じ資格情報の拒否によると推測してよい (推測と明示する)。
 
 Web Push と内部 GraphQL は別々に投稿を拾うので、どちらも見ていないときは経路ごとに落ちた理由を書く。

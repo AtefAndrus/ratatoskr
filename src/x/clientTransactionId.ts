@@ -63,7 +63,11 @@ export function parseTransactionPairs(value: unknown): TransactionPair[] {
   if (pairs.length !== value.length || pairs.length === 0) {
     throw new Error("transaction pair一覧の形式が不正です");
   }
-  return pairs;
+  // verification が空の pair は transaction ID を作れないので除く。一覧ごと捨てないのは、残りの pair は使えるのに、
+  // 前回の一覧を使い続けると、その後に X が受け付けなくなった pair を辞書が直しても取り込めないため。
+  const usable = pairs.filter((pair) => Buffer.from(pair.verification, "base64").length > 0);
+  if (usable.length === 0) throw new Error("使える transaction pair がありません");
+  return usable;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

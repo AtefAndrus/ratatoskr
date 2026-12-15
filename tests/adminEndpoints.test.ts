@@ -251,6 +251,27 @@ describe("admin endpoints", () => {
     }
   });
 
+  test("until の時差の + をクエリにそのまま書いても、空白に復号されずに同じ時刻として読む", async () => {
+    const requests: AdminReadRequest[] = [];
+    const router = createAdminRouter({
+      adminApiSecret: SECRET,
+      read: (request) => {
+        requests.push(request);
+        return Promise.resolve({ status: 200, headers: {}, body: "{}" });
+      },
+      receiverStatuses: () => [],
+    });
+    for (const until of ["2026-09-03T09:00:02+09:00", "2026-09-03T09:00:02.000+09:00"]) {
+      const result = await router(
+        await signedRequest(`http://localhost:3000/admin/observations?until=${until}`),
+      );
+      expect(result.status).toBe(200);
+    }
+    expect(
+      requests.map((request) => (request.op === "observations" ? request.page?.until : null)),
+    ).toEqual([TIE_TIME, TIE_TIME]);
+  });
+
   test("runs は起動記録を返し、before で続きが読める", async () => {
     const context = createTestContext();
     try {
