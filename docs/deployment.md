@@ -48,7 +48,7 @@ docker run -d --name ratatoskr --restart unless-stopped --stop-timeout 30 \
 定義には次を含める。
 
 - `replicas: 1` の StatefulSet。旧 Pod が終わってから新しい Pod を起動するので、更新のたびに短い停止がある。Deployment の `spec.strategy.type: Recreate` も更新では旧 Pod の終了を待つが、Pod を手で消したときは旧 Pod の終了を待たずに代わりの Pod を作るので、同じ Token で 2 つのプロセスが接続しうる。
-- `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` (StorageClass の `reclaimPolicy`) を `Retain` にする。`fsGroup` で所有者を変えられないボリューム (`hostPath` など) では、UID 1000 が書き込めるようにマウント元の所有者を合わせる。SQLite は WAL を使うので、NFS のようなネットワークのファイルシステムではなく、ノードのローカルのディスクかブロックストレージを使う。
+- `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` を `Retain` にする。StorageClass の `reclaimPolicy` が効くのは新しく作られる PV だけなので、既にある PV はその PV の値を確認して変える。`fsGroup` で所有者を変えられないボリューム (`hostPath` など) では、UID 1000 が書き込めるようにマウント元の所有者を合わせる。SQLite は WAL を使うので、NFS のようなネットワークのファイルシステムではなく、ノードのローカルのディスクかブロックストレージを使う。
 - Pod の `securityContext` で `runAsUser: 1000`、`runAsGroup: 1000`、`fsGroup: 1000`。
 - 環境変数を入れた Secret を `envFrom` で読む。
 - `/health` の readinessProbe。HTTP サーバーは起動時のマイグレーションの後に起動するので、マイグレーションの長いリリースでは起動から応答まで時間がかかる。livenessProbe や startupProbe を置くなら、その間に再起動させない猶予を持たせる。
@@ -81,8 +81,8 @@ kubectl exec -it <Pod> -- bun run src/cli.ts receiver:add main
 ```
 
 1 分以内にログへ `AutoPush subscription created` と `Web Push subscription registered with X` が出れば、購読の作成と X への登録が済んでいる。
-その後に `/health` の `receivers[].autopushConnected` が `true` になれば、Mozilla AutoPush に接続している。
-Web Push の通知が届くかは、監視対象を登録した後に、その投稿の通知が `/admin/notifications` に残るかで確認する。Discord に投稿が届いたことだけでは分からない (内部 GraphQL の取得も同じ投稿を拾って送るため)。
+その後に `/health` の `receivers[]` のうち `label` が追加したアカウントの行で `autopushConnected` が `true` になれば、Mozilla AutoPush に接続している。
+Web Push の通知が届くかは、監視対象を登録した後に、その投稿の通知が `/admin/notifications` に、追加したアカウントの `receiverId` (`/admin/receivers` でその `label` の行の `id`) で残るかで確認する。Discord に投稿が届いたことだけでは分からない (内部 GraphQL の取得も同じ投稿を拾って送るため)。
 続けて Discord サーバーで `/watch add account:<X アカウント名>` を実行し、監視対象を登録する。
 
 ## 4. Release からのデプロイ
