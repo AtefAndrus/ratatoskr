@@ -15,7 +15,7 @@ ratatoskr は、Release の公開で GHCR (`ghcr.io/atefandrus/ratatoskr`) へ�
 
 - プロセスは UID 1000、GID 1000 で動く。
 - SQLite の置き場は `/app/data` (`DATABASE_PATH` は `/app/data/ratatoskr.db` に設定済み)。
-- `/health` と `/admin/*` は 3000 番ポートで待ち受ける。Dockerfile の `HEALTHCHECK` も `/health` を見る。
+- `/health` と `/admin/*` は 3000 番ポート (`HEALTH_PORT` の既定値) で待ち受ける。Dockerfile の `HEALTHCHECK` も 3000 番の `/health` を見るので、コンテナの中では `HEALTH_PORT` を変えず、外へ出すポートはポートの転送や Service で変える。
 - distroless でシェルを持たない。コンテナの中で CLI を使うときは、package.json の script を実行する `bun run cli` が `MissingShell` で失敗するので、`bun run src/cli.ts` を直接実行する。
 
 どこで動かす場合も、次を守る。
@@ -45,7 +45,7 @@ docker run -d --name ratatoskr --restart unless-stopped \
 定義には次を含める。
 
 - `replicas: 1` の StatefulSet (または `strategy: Recreate` の Deployment)。旧 Pod を止めてから新しい Pod を起動するので、更新のたびに短い停止がある。
-- `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないよう、PVC を消さない設定にする (StatefulSet の `persistentVolumeClaimRetentionPolicy` を `Retain` にする、GitOps の prune の対象から外すなど)。
+- `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` (StorageClass の `reclaimPolicy`) を `Retain` にする。
 - Pod の `securityContext` で `runAsUser: 1000`、`runAsGroup: 1000`、`fsGroup: 1000`。
 - 環境変数を入れた Secret を `envFrom` で読む。
 - `/health` の readinessProbe。
@@ -86,7 +86,8 @@ GitHub Release を公開すると、`.github/workflows/publish-image.yml` がイ
 デプロイ先では、そのタグと digest にイメージを替えて起動し直す。
 手で替えるほか、Kubernetes では GitOps の image automation で、`v<major>.<minor>.<patch>` の形のタグのうち semver で最も新しいものと、その digest を定義へ書き戻させることもできる。
 
-切り替わったかは、`/health` の `version` と `startedAt` で確認する。
+切り替わったかは、`/health` が HTTP 200 を返し、`version` が新しいバージョンで、`startedAt` が切り替えの後の時刻であることで確認する。
+Discord に接続していないプロセスも `version` と `startedAt` を HTTP 503 で返すので、状態コードも見る。
 
 起動時のマイグレーションが確定した後でイメージを前のバージョンへ戻すと、DB のスキーマが新しすぎて前のバージョンは起動を拒む (`src/db/schema.ts` の `applyMigrations`)。
 スキーマを上げるリリースで問題が出たときは、前のバージョンへ戻さずに、直したバージョンを出し直す。
