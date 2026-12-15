@@ -414,17 +414,47 @@ describe("X 内部 GraphQL", () => {
   });
 
   test("すべての pair が 404 を返されたら、その操作で外した pair をすべて戻す", async () => {
-    const used: string[] = [];
-    const client = pairClient(
-      pairConfiguration(),
-      pairRecordingFetch(used, () => 404),
-      [0, 0, 0.99],
-    );
+    // 戻した後に先頭と末尾の両方を選ばせ、どちらかを外したまま残す実装を区別する。
+    for (const [lastRandom, expectedLast] of [
+      [0, "AQID"],
+      [0.99, "BAUG"],
+    ] as const) {
+      const used: string[] = [];
+      const client = pairClient(
+        pairConfiguration(),
+        pairRecordingFetch(used, () => 404),
+        [0, 0, lastRandom],
+      );
 
-    for (let index = 0; index < 3; index += 1) {
-      await client.fetchUserTweetsAndReplies(target);
+      for (let index = 0; index < 3; index += 1) {
+        await client.fetchUserTweetsAndReplies(target);
+      }
+      expect(used).toEqual(["AQID", "BAUG", expectedLast]);
     }
-    expect(used).toEqual(["AQID", "BAUG", "BAUG"]);
+  });
+
+  test("本物の設定供給を共有するクライアントのあいだで、拒否された pair を避ける", async () => {
+    const used: string[] = [];
+    const provider = new InternalGraphqlConfigurationProvider(() => {}, 60_000, (async (
+      input: string | URL | Request,
+    ) =>
+      String(input).endsWith("API.json")
+        ? Response.json({
+            graphql: {
+              UserTweetsAndReplies: { queryId: "query", features: {} },
+              TweetResultByRestId: { queryId: "lookup", features: {} },
+            },
+          })
+        : Response.json(pairConfiguration().pairs)) as typeof fetch);
+    const fetchImplementation = pairRecordingFetch(used, (_operation, verification) =>
+      verification === "AQID" ? 404 : 200,
+    );
+    const first = pairClient(async () => await provider.get(), fetchImplementation, [0]);
+    const second = pairClient(async () => await provider.get(), fetchImplementation, [0]);
+
+    await first.fetchUserTweetsAndReplies(target);
+    expect((await second.fetchUserTweetsAndReplies(target)).responseStatus).toBe(200);
+    expect(used).toEqual(["AQID", "BAUG"]);
   });
 
   test("ある操作で全 pair が 404 になっても、別の操作で外した pair は戻さない", async () => {
