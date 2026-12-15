@@ -172,6 +172,8 @@ async function bootstrap(): Promise<void> {
     shutdown("backgroundTaskFailed");
     // 停止処理は背景の処理の終了を期限なしで待つ。SIGTERM なら Kubernetes が猶予の 30 秒の後に強制終了するが、
     // ここでは誰も止めないので、Discord の 429 の再試行などで待ちが終わらなくても同じ 30 秒で終了する。
+    // 受信の監督は配下の受信ループの終了を待ってから reject するので、その間はここに来ず期限も始まらない。
+    // 失敗を検知した時点を受信の監督から知らせる仕組みまでは足さず、送信が終わるまで終了が遅れる場合を受け入れる。
     setTimeout(() => {
       logger.error("Shutdown after background task failure timed out");
       process.exit(1);
