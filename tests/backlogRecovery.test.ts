@@ -46,7 +46,7 @@ describe("停止中投稿の補完", () => {
             controller.abort();
             return cursorPage;
           },
-        } as XInternalGraphqlClient;
+        } as unknown as XInternalGraphqlClient;
         const collector = new InternalPollCollector({
           receiverId,
           receiverLabel: "receiver-a",
@@ -99,7 +99,7 @@ describe("停止中投稿の補完", () => {
           requests.push(cursor ?? null);
           return pages.get(cursor ?? "latest")!;
         },
-      } as XInternalGraphqlClient;
+      } as unknown as XInternalGraphqlClient;
       const sender = createRecordingSender();
       const delivery = new DeliveryService(context.routes, context.deliveries, {
         async sendPostUrl(channelId, postUrl) {
@@ -278,7 +278,7 @@ describe("停止中投稿の補完", () => {
             498,
           );
         },
-      } as XInternalGraphqlClient;
+      } as unknown as XInternalGraphqlClient;
       const sender = createRecordingSender();
       const originalAcquire = context.backlog.acquire.bind(context.backlog);
       const leaseDurationsMs: number[] = [];
@@ -403,7 +403,7 @@ describe("停止中投稿の補完", () => {
             ? page([], "unused-latest-cursor", [], 499)
             : page([post("1"), post("2")], "cursor-2", ["1", "2"], 498);
         },
-      } as XInternalGraphqlClient;
+      } as unknown as XInternalGraphqlClient;
       const originalAcquire = context.backlog.acquire.bind(context.backlog);
       let firstLeaseUntil: string | null = null;
       context.backlog.acquire = (id, receiverId, now, leaseUntil) => {
