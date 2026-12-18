@@ -4,6 +4,7 @@ const DISCORD_API = "https://discord.com/api/v10";
 const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_AROUND = 10;
 const MAX_AROUND = 100;
+const CONTENT_FIELDS = ["content", "embeds", "attachments", "components"] as const;
 const USAGE =
   "使用方法: bun run scripts/discordMessage.ts <メッセージの URL> [--around <1-100>] [--token-env <環境変数名>]";
 
@@ -32,6 +33,8 @@ export function parseArguments(args: readonly string[]): DiscordMessageArguments
     else throw new Error(USAGE);
   }
   if (!Number.isInteger(around) || around < 1 || around > MAX_AROUND) throw new Error(USAGE);
+  // 変数名はエラー文に出す。名前の代わりに Token の値を渡されたとき、それを出さないよう先に弾く。
+  if (!/^[A-Z][A-Z0-9_]*$/.test(tokenEnv)) throw new Error(USAGE);
   return { channelId, messageId, around, tokenEnv };
 }
 
@@ -57,14 +60,22 @@ export async function readMessages(
   if (!Array.isArray(body) || !body.every(isRecord)) {
     throw new Error("Discord の応答がメッセージの一覧ではありません");
   }
-  if (!body.some((message) => message.id === messageId)) {
+  const target = body.find((message) => message.id === messageId);
+  if (target === undefined) {
     throw new Error(
-      `メッセージ ${messageId} がチャンネルにありません (削除された可能性があります)`,
+      `メッセージ ${messageId} が見つかりません。削除されたか、${tokenEnv} の Bot に「メッセージ履歴を読む」の権限がありません`,
+    );
+  }
+  // Message Content Intent の無い Bot には、Discord がほかの送信者の本文や埋め込みを空にして 200 を返す。
+  // See: https://docs.discord.com/developers/events/gateway#message-content-intent
+  if (CONTENT_FIELDS.every((field) => isEmpty(target[field]))) {
+    throw new Error(
+      `メッセージ ${messageId} の中身が空で返りました。${tokenEnv} の Bot で Message Content Intent が有効かを確認してください`,
     );
   }
   return body.toReversed().map((message) => {
     const embeds = Array.isArray(message.embeds) ? message.embeds : [];
-    const isTarget = message.id === messageId;
+    const isTarget = message === target;
     return {
       target: isTarget,
       id: message.id,
@@ -77,6 +88,10 @@ export async function readMessages(
       ...(isTarget ? { embeds } : {}),
     };
   });
+}
+
+function isEmpty(value: unknown): boolean {
+  return value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
