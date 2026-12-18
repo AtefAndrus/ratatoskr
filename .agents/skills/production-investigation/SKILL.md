@@ -83,6 +83,12 @@ URL の `/status/` の後ろの数字を投稿 ID として `bun run cli admin /
 | 監視対象が見ていない | どの経路も配信の対象として見ていない | 通知の `targetHandle` が `null` なら監視対象を決められなかった。そうでなければ手順 3 |
 | 二重に届いたという報告 | 投稿先が 2 つあるか、同じ投稿が別の ID でキューに入ったか、再送した | 別の監視対象の投稿先が同じチャンネルを指して両方 `sent` か (リポスト)。リポストなら元投稿の ID で引き直す (リポスト自体の ID からは、元投稿の ID で投入された行が見つからない)。同じ投稿先に `postId` の違う `sent` のキュー行が 2 つあれば、同じ投稿が別の ID で投入された (リポストの通知が自身の ID を持たない場合など)。どの通知や観測から投入されたかは `queue[].source` と `notifications`、`observations` で照らす。1 つだけなら再送を疑う。`attempts` の `failed` の後の `sent` (受理されたのに応答を受け取れなかった送信の再試行) や、`/admin/runs` の `startedAt` の前後の送信 (受理後に DB を更新する前の停止) が手がかりになる。ただし Discord への要求を送信ライブラリが内部で再試行した分は記録に残らないので、手がかりが無くても再送でないとは決めない |
 
+送ったメッセージの中身や埋め込みの見え方についての問いでは、原因の候補を挙げる前に、メッセージの実物と前後の発言を `bun run scripts/discordMessage.ts <メッセージの URL> [--around <件数>] [--token-env <環境変数名>]` で読む。
+`--token-env` は読むのに使う Bot の Token を持つ環境変数の名前で、既定は `DISCORD_TOKEN` である。
+読むには、その Bot にチャンネルの閲覧とメッセージ履歴を読む権限、Message Content Intent が要る。
+失敗したときと、前後の発言の `content` が空で出たとき (Intent が無いと、成功しても空になる) は、`.ops/README.md` に読める Bot の書かれた節があればそれに従う。
+それでも読めなければ、原因を決めずに、失敗の内容と必要な権限を報告する。
+
 `/admin/posts` が 404 を返すのは、動作中の版にまだこのエンドポイントが無いときである。
 そのときは `/admin/notifications?limit=1000` を投稿 ID (`postId` か `notificationPostId`) で絞る。
 観測の一覧は投稿 ID を持たないので、`/admin/observations?target=<handle>&limit=1000` から投稿時刻より後の観測を選び、`/admin/observations/<id>` の `posts` で投稿 ID を照合する。
