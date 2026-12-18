@@ -85,8 +85,8 @@ URL の `/status/` の後ろの数字を投稿 ID として `bun run cli admin /
 
 送ったメッセージの中身や埋め込みの見え方についての問いでは、原因の候補を挙げる前に、メッセージの実物と前後の発言を `bun run scripts/discordMessage.ts <メッセージの URL> [--around <件数>] [--token-env <環境変数名>]` で読む。
 `--token-env` は読むのに使う Bot の Token を持つ環境変数の名前で、既定は `DISCORD_TOKEN` である。
-読むには、その Bot にチャンネルの閲覧とメッセージ履歴を読む権限、Message Content Intent が要る (Intent が無いと、前後の発言も空で出る)。
-足りずに失敗したら、`.ops/README.md` に読める Bot の書かれた節があればそれに従う。
+読むには、その Bot にチャンネルの閲覧とメッセージ履歴を読む権限、Message Content Intent が要る。
+失敗したときと、前後の発言の `content` が空で出たとき (Intent が無いと、成功しても空になる) は、`.ops/README.md` に読める Bot の書かれた節があればそれに従う。
 それでも読めなければ、原因を決めずに、失敗の内容と必要な権限を報告する。
 
 `/admin/posts` が 404 を返すのは、動作中の版にまだこのエンドポイントが無いときである。

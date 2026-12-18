@@ -95,7 +95,9 @@ describe("readMessages", () => {
     for (const body of [[], [{ id: "444", content: "後", embeds: [] }]]) {
       await expect(
         readMessages(ARGUMENTS, "secret", fakeFetch(Response.json(body))),
-      ).rejects.toThrow("メッセージ 333 が見つかりません。削除されたか、DISCORD_TOKEN の Bot に");
+      ).rejects.toThrow(
+        "メッセージ 333 が見つかりません。削除されたか、DISCORD_TOKEN の Bot に「メッセージ履歴を読む」の権限",
+      );
     }
   });
 
