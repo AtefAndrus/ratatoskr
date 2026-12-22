@@ -53,7 +53,7 @@ bun test             # bun:test
 
 ## Testing
 
-- DB は `openDatabase(":memory:")`、HTTP は `fetchImplementation` 引数、Discord 送信は `DiscordPostSender` の偽実装で差し替える。`tests/helpers/database.ts` に共通の組み立てがある。
+- DB は `openDatabase(":memory:")`、HTTP は `fetchImplementation` 引数、Discord 送信は `DiscordPostSender` の偽実装で差し替える。DB、内部 GraphQL の取得結果、X のユーザー照会の応答、Web Push の鍵と暗号文の共通の組み立てが `tests/helpers/` にある。
 - 実ネットワークに出るテストは書かない。
 
 ## Git

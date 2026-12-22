@@ -3,6 +3,27 @@ import type { WebPushKeys } from "../../src/webpush/keys";
 
 const textEncoder = new TextEncoder();
 
+const RFC_PUBLIC_KEY =
+  "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+const publicBytes = decodeBase64url(RFC_PUBLIC_KEY);
+/** RFC 8291 第 5 節のテストベクトルの、受信側の鍵。 */
+export const RFC_8291_KEYS: WebPushKeys = {
+  publicKey: RFC_PUBLIC_KEY,
+  authSecret: "BTBZMqHH6r4Tts7J_aSIgg",
+  privateKeyJwk: {
+    kty: "EC",
+    crv: "P-256",
+    x: Buffer.from(publicBytes.slice(1, 33)).toString("base64url"),
+    y: Buffer.from(publicBytes.slice(33, 65)).toString("base64url"),
+    d: "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94",
+    ext: true,
+  },
+};
+
+/** 同じテストベクトルの暗号文。 */
+export const RFC_8291_CIPHERTEXT =
+  "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN";
+
 /**
  * 受信側の鍵で復号できる aes128gcm ペイロードを組み立てる。
  * 通知の中身を差し替えながら WebPushPipeline を端から端まで通すために使う。

@@ -55,7 +55,7 @@ export interface InternalDeliveryResult extends DeliveryResult {
 export interface InternalPollCollectorDependencies {
   receiverId: number;
   receiverLabel: string;
-  client: XInternalGraphqlClient;
+  client: Pick<XInternalGraphqlClient, "fetchUserTweetsAndReplies">;
   targets: TargetRepository;
   observations: InternalGraphqlRepository;
   backlog: BacklogRepository;
