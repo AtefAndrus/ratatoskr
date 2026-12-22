@@ -259,7 +259,7 @@ describe("停止中投稿の補完", () => {
           if (cursor === undefined) {
             return page(
               [
-                postAt("offline-before-route", "2026-09-03T18:00:00.000Z"),
+                postAt("offline-before-route", "2026-09-03T11:00:00.000Z"),
                 postAt("offline-after-route", "2026-09-04T12:00:00.000Z"),
               ],
               "second-cursor",
