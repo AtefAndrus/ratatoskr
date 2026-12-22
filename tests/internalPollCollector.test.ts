@@ -7,11 +7,8 @@ import {
   InternalPollCollector,
 } from "../src/pipeline/internalPollCollector";
 import { DeliveryService } from "../src/services/deliveryService";
-import type {
-  InternalTimelineFetchResult,
-  InternalTimelinePost,
-  XInternalGraphqlClient,
-} from "../src/x/internalGraphql";
+import type { InternalTimelineFetchResult, XInternalGraphqlClient } from "../src/x/internalGraphql";
+import type { InternalTimelinePost } from "../src/x/internalPosts";
 import {
   addReceiver,
   addTarget,
