@@ -38,7 +38,7 @@ X 公式 API は使わず、受信用に用意した X アカウントへ届く�
 - **投稿先の自由な組み合わせ**：1 つのアカウントを複数のチャンネルへ送ることも、複数のアカウントを 1 つのチャンネルへ集めることもできる。
 - **埋め込みの整形**：投稿 URL のドメインを `fixupx.com` か `fixvx.com` に替えて、動画や複数の画像を Discord で見やすくできる。
 - **受信アカウントの冗長化**：受信用の X アカウントを複数登録すると、1 つが通知を落としても他が補う。
-- **コンテナ 1 つで動作**：データは SQLite の 1 ファイルに保存し、別のデータベースは要らない。
+- **コンテナ 1 つで動作**：データは SQLite に保存し、別のデータベースサーバーは要らない。
 
 ## 使用例
 
@@ -60,7 +60,7 @@ Bot は、登録した内容をチャンネルに返す。
 > 除外: 返信
 
 以後、新しい投稿の URL が `#x-feed` に送られる。
-Bot がそのチャンネルで `Embed Links` 権限を持っていれば、Discord が URL のプレビューを展開する。
+Bot がそのチャンネルで `Embed Links` 権限を持っていれば、Discord は URL のプレビューを表示できる。
 
 ## はじめかた
 
@@ -80,7 +80,7 @@ Bot がそのチャンネルで `Embed Links` 権限を持っていれば、Disc
    DISCORD_APPLICATION_ID=<Application ID>
    ```
 
-2. 起動する。`<tag>` は [最新の Release](https://github.com/AtefAndrus/ratatoskr/releases/latest) のタグ (`v` で始まる) に替える。
+2. 環境変数のファイルを置いたディレクトリで起動する。`<tag>` は [最新の Release](https://github.com/AtefAndrus/ratatoskr/releases/latest) のタグ (`v` で始まる) に替える。
 
    ```bash
    docker run -d --name ratatoskr --restart unless-stopped --stop-timeout 30 \
@@ -115,7 +115,7 @@ bun run cli receiver:add main
 bun dev
 ```
 
-起動したら、Docker の場合と同じく `/watch add` を実行する。
+起動したら、Docker の場合と同じく、Bot をサーバーに招待して `/watch add` を実行する。
 
 ## コマンド
 

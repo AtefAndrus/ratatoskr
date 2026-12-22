@@ -15,8 +15,9 @@ Discord Developer Portal でアプリケーションを作り、次のとおり�
 | Bot → Privileged Gateway Intents | すべて無効 (使うのは `Guilds` intent だけ) |
 | Bot → Public Bot | 無効 (自分のサーバーだけで使う場合) |
 | Installation → Install Contexts | Guild Install のみ |
-| Installation → Default Install Settings → Scopes | `bot`, `applications.commands` |
-| Installation → Default Install Settings → Permissions | View Channels, Send Messages, Send Messages in Threads, Embed Links, Read Message History |
+| Installation → Install Link | Public Bot を有効にする場合は Discord Provided Link、無効にする場合は None |
+| Installation → Default Install Settings → Scopes (Discord Provided Link の場合) | `bot`, `applications.commands` |
+| Installation → Default Install Settings → Permissions (Discord Provided Link の場合) | View Channels, Send Messages, Send Messages in Threads, Embed Links, Read Message History |
 
 `DISCORD_APPLICATION_ID` は General Information の Application ID、`DISCORD_TOKEN` は Bot ページの Reset Token で発行した値である。
 
@@ -30,7 +31,8 @@ Send Messages in Threads は、`/watch add` でスレッドを投稿先に選べ
 ### サーバーへの招待
 
 Public Bot を有効にした場合は、Installation ページの Install Link を使う。
-Public Bot を無効にする場合は、Install Link を `None` にする必要があるので、アプリケーションの所有者が次の URL を開いて招待する。
+Public Bot を無効にする場合は、先に Install Link を None にし、アプリケーションの所有者が次の URL を開いて招待する。
+この URL が、上の表の Scopes と Permissions と同じ内容を指定する。
 `<Application ID>` は `DISCORD_APPLICATION_ID` の値に替える。
 
 ```text
