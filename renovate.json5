@@ -22,7 +22,8 @@
   // 既定の true のままだと、開いている PR の branch が予定の外でも更新され、そのたびに CI が動く。
   updateNotScheduled: false,
   lockFileMaintenance: { enabled: false },
-  vulnerabilityAlerts: { minimumGroupSize: 1 },
+  // 脆弱性の修正は、待ち時間を置かずに PR になる。公開直後のバージョンを読まずに取り込まないよう、人がマージする。
+  vulnerabilityAlerts: { minimumGroupSize: 1, automerge: false },
   semanticCommits: "enabled",
   labels: ["dependencies"],
   customManagers: [
@@ -79,6 +80,19 @@
       matchPackageNames: ["ghcr.io/zizmorcore/zizmor"],
       minimumReleaseAge: null,
       pinDigests: false,
+    },
+    // GitHub Actions の digest だけが変わるのは、同じタグが別の commit に付け替えられたときである。
+    // Renovate は付け替えの日時を取得できず、付け替えの直後でも待ち時間を通りうるので、人が中身を読んでマージする。
+    // digest の固定 (pinDigest) も、そのとき指している commit を待ち時間の保証なしに取り込むので、同じ扱いにする。
+    // PR の中に automerge でない更新が 1 つでもあると全体が自動マージされないので、ほかの更新とは PR を分ける。
+    // zizmor-action も分けるため、zizmor のグループより後に置き、minimumGroupSize を戻す。
+    {
+      groupName: "GitHub Actions digest",
+      groupSlug: "github-actions-digest",
+      matchManagers: ["github-actions"],
+      matchUpdateTypes: ["digest", "pinDigest"],
+      minimumGroupSize: 1,
+      automerge: false,
     },
   ],
 }
