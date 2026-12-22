@@ -23,11 +23,20 @@ Discord Developer Portal でアプリケーションを作り、次のとおり�
 上の 5 つの権限を合計した permissions 整数は `274877991936` である。
 Embed Links が無いと、送った投稿 URL のプレビューが展開されない。
 Read Message History は、送信後の埋め込みを確認して表示されなかった場合に修復するために要る。
-Default Install Settings はこれから招待するサーバーにだけ効くので、導入済みのサーバーでは Bot のロールに Read Message History を付けるか、Install Link で招待し直す。
+Default Install Settings はこれから招待するサーバーにだけ効くので、導入済みのサーバーでは Bot のロールに Read Message History を付けるか、招待し直す。
 付いていないチャンネルでは修復を行わない。
 Send Messages in Threads は、`/watch add` でスレッドを投稿先に選べるようにするために要る。
 
-サーバーへの招待は Installation ページの Install Link を使う。
+### サーバーへの招待
+
+Public Bot を有効にした場合は、Installation ページの Install Link を使う。
+Public Bot を無効にする場合は、Install Link を `None` にする必要があるので、アプリケーションの所有者が次の URL を開いて招待する。
+`<Application ID>` は `DISCORD_APPLICATION_ID` の値に替える。
+
+```text
+https://discord.com/oauth2/authorize?client_id=<Application ID>&scope=bot+applications.commands&permissions=274877991936
+```
+
 Slash Command は Bot の起動時にグローバル登録され、初回は Discord 側への反映に最大 1 時間かかることがある。
 
 ## ローカル環境の秘密情報
