@@ -21,7 +21,14 @@ export interface QueuedDelivery {
   sourceRecordId: number;
   state: DeliveryQueueState;
   attemptCount: number;
+  queuedAt: string;
+  attemptedAt: string;
 }
+
+/** 1 回の送信の結果。 */
+export type DeliveryOutcome =
+  | { status: "sent"; messageId: string; finishedAt: string }
+  | { status: "failed"; error: string; finishedAt: string };
 
 export interface NewQueuedDelivery {
   targetId: number;
@@ -146,15 +153,22 @@ export class DeliveryRepository {
     return state === "sent" ? null : inserted.id;
   }
 
-  recoverSending(recoveredAt: string): number {
-    return this.db
+  /**
+   * 送信していたプロセスが止まったまま残った行を、再試行の対象に戻す。
+   * 送信中と、結果の保存を待っている間は updated_at を更新し続けるので、`staleBefore` より後に更新された行には
+   * 触れない。同じ DB を開いた別のプロセスが送信している行を、二重に送らないためである。
+   */
+  recoverAbandoned(staleBefore: string, recoveredAt: string, ownIds: readonly number[]): void {
+    this.db
       .query(
         `UPDATE delivery_queue
          SET state = 'pending', sending_started_at = NULL,
-             last_error = '前回の送信中にプロセスが停止したため再試行します', updated_at = $recoveredAt
-         WHERE state = 'sending'`,
+             last_error = '前回の送信中にプロセスが停止したため再試行します',
+             updated_at = $recoveredAt
+         WHERE state = 'sending' AND updated_at < $staleBefore
+           AND id NOT IN (SELECT value FROM json_each($ownIds))`,
       )
-      .run({ recoveredAt }).changes;
+      .run({ staleBefore, recoveredAt, ownIds: JSON.stringify(ownIds) });
   }
 
   listReadyIds(): number[] {
@@ -180,12 +194,13 @@ export class DeliveryRepository {
                   queue.post_id AS postId, queue.post_url AS postUrl,
                   queue.kinds_json AS kindsJson, queue.post_created_at AS postCreatedAt,
                   queue.source, queue.source_record_id AS sourceRecordId,
-                  queue.state, queue.attempt_count AS attemptCount
+                  queue.state, queue.attempt_count AS attemptCount,
+                  queue.created_at AS queuedAt
            FROM delivery_queue AS queue
            JOIN routes ON routes.id = queue.route_id
            WHERE queue.id = $id AND queue.state IN ('pending', 'failed') AND routes.enabled = 1`,
         )
-        .get({ id }) as QueuedDelivery | null;
+        .get({ id }) as Omit<QueuedDelivery, "attemptedAt"> | null;
       if (row === null) return null;
       const changed = this.db
         .query(
@@ -197,7 +212,7 @@ export class DeliveryRepository {
         )
         .run({ id: row.id, attemptedAt }).changes;
       return changed === 1
-        ? { ...row, state: "sending" as const, attemptCount: row.attemptCount + 1 }
+        ? { ...row, state: "sending" as const, attemptCount: row.attemptCount + 1, attemptedAt }
         : null;
     })();
   }
@@ -209,34 +224,81 @@ export class DeliveryRepository {
     return row?.state ?? null;
   }
 
-  markQueueSent(
-    id: number,
-    routeId: number,
-    postId: string,
+  /** このプロセスが行をまだ扱っていることを残す。更新が途絶えた行は `recoverAbandoned` が回収する。 */
+  touchSending(delivery: QueuedDelivery, touchedAt: string): void {
+    this.db
+      .query(
+        `UPDATE delivery_queue SET updated_at = $touchedAt
+         WHERE id = $id AND state = 'sending' AND sending_started_at = $attemptedAt`,
+      )
+      .run({ id: delivery.id, attemptedAt: delivery.attemptedAt, touchedAt });
+  }
+
+  /**
+   * 1 回の送信の結果を、送信履歴と送信キューへまとめて保存する。行が無くなっていれば何も残さない。
+   * 投稿先を消すと行も消え、SQLite は行の番号を使い回すので、投入した時刻まで同じ行だけに結果を付ける。
+   * 失敗は、その回の送信がまだ続いている行だけに付ける。成功は、回収されて次の回に移った行にも付ける。
+   * Discord が受理した投稿をもう一度送らないためである。
+   */
+  recordAttempt(delivery: QueuedDelivery, outcome: DeliveryOutcome): void {
+    this.db
+      .transaction(() => {
+        const row = this.db
+          .query(
+            `SELECT state, sending_started_at AS sendingStartedAt FROM delivery_queue
+             WHERE id = $id AND route_id = $routeId AND post_id = $postId AND created_at = $queuedAt`,
+          )
+          .get({
+            id: delivery.id,
+            routeId: delivery.routeId,
+            postId: delivery.postId,
+            queuedAt: delivery.queuedAt,
+          }) as { state: DeliveryQueueState; sendingStartedAt: string | null } | null;
+        if (row === null) return;
+        this.record({
+          source: delivery.source,
+          sourceRecordId: delivery.sourceRecordId,
+          routeId: delivery.routeId,
+          attemptedAt: delivery.attemptedAt,
+          status: outcome.status,
+          discordMessageId: outcome.status === "sent" ? outcome.messageId : null,
+          error: outcome.status === "failed" ? outcome.error : null,
+        });
+        if (outcome.status === "sent") {
+          if (row.state !== "sent") this.markSent(delivery, outcome.messageId, outcome.finishedAt);
+          return;
+        }
+        if (row.sendingStartedAt !== delivery.attemptedAt) return;
+        this.db
+          .query(
+            `UPDATE delivery_queue
+             SET state = 'failed', sending_started_at = NULL, last_error = $error,
+                 updated_at = $finishedAt
+             WHERE id = $id`,
+          )
+          .run({ id: delivery.id, error: outcome.error, finishedAt: outcome.finishedAt });
+      })
+      .immediate();
+  }
+
+  private markSent(
+    delivery: Pick<QueuedDelivery, "id" | "routeId" | "postId">,
     messageId: string,
     sentAt: string,
   ): void {
-    this.db.transaction(() => {
-      this.db
-        .query(
-          `UPDATE delivery_queue
-           SET state = 'sent', sending_started_at = NULL, discord_message_id = $messageId,
-               last_error = NULL, updated_at = $sentAt
-           WHERE id = $id`,
-        )
-        .run({ id, messageId, sentAt });
-      this.markSent(routeId, `post:${postId}`);
-    })();
-  }
-
-  markQueueFailed(id: number, error: string, failedAt: string): void {
     this.db
       .query(
         `UPDATE delivery_queue
-         SET state = 'failed', sending_started_at = NULL, last_error = $error, updated_at = $failedAt
+         SET state = 'sent', sending_started_at = NULL, discord_message_id = $messageId,
+             last_error = NULL, updated_at = $sentAt
          WHERE id = $id`,
       )
-      .run({ id, error, failedAt });
+      .run({ id: delivery.id, messageId, sentAt });
+    this.db
+      .query(
+        "UPDATE delivery_claims SET state = 'sent' WHERE route_id = $routeId AND dedupe_key = $dedupeKey",
+      )
+      .run({ routeId: delivery.routeId, dedupeKey: `post:${delivery.postId}` });
   }
 
   /** リポストの行は post_id がリポスト自体の ID で、post_url が元投稿を指すので、URL の末尾でも引く。 */
@@ -331,14 +393,6 @@ export class DeliveryRepository {
     const counts: DeliveryQueueCounts = { pending: 0, sending: 0, failed: 0 };
     for (const row of rows) counts[row.state] = row.count;
     return counts;
-  }
-
-  markSent(routeId: number, dedupeKey: string): void {
-    this.db
-      .query(
-        "UPDATE delivery_claims SET state = 'sent' WHERE route_id = $routeId AND dedupe_key = $dedupeKey",
-      )
-      .run({ routeId, dedupeKey });
   }
 
   record(input: {

@@ -31,7 +31,8 @@ bun test             # bun:test
 ## Architecture notes (コードから読み取りにくい判断)
 
 - Discord への送信は `delivery_claims` の `(route_id, dedupe_key)` 一意制約で重複排除する。Web Push と内部 GraphQL が同じ投稿を検出しても 1 回しか送らない根拠はこの表だけなので、保持期間で消さない。
-- Web Push と内部 GraphQL は投稿先単位の `delivery_queue` へ保存してから Discord へ送る。送信失敗と起動時に回収した `sending` は再試行し、Discord 受理後から DB 更新までの停止窓では欠落を避けて再送する。
+- Web Push と内部 GraphQL は投稿先単位の `delivery_queue` へ保存してから Discord へ送る。送信失敗は再試行し、送信の結果を保存できなければプロセス内に持って保存し直す。結果を保存する前にプロセスが止まると、Discord が受理したか分からないので、欠落を避けて再送する。
+- `sending` の行は、結果を保存できるまで、送信したプロセスが `updated_at` を更新し続け、更新が 2 分より長く途絶えた行だけを再試行の周回で回収する。起動時にすべて回収しないのは、同じ DB を開いた別のプロセスが送信している行を二重に送りうるためである。
 - FxEmbed 系 (`fixupx.com` / `fixvx.com`) の URL は、送信後に埋め込みが空ならメッセージの `SUPPRESS_EMBEDS` を付け外しして Discord に再取得させる。修復は配信済み状態と重複排除の記録を変えない。
 - 埋め込み修復の予定はプロセス内だけに保持する。強制終了時に抑止フラグが残る危険を受け入れ、通常の停止では付け外し中の解除 PATCH を完了させる。
 - 投稿先の `routes.created_at` より前の投稿はその投稿先へ送らない。既存 DB の補完は、投稿先作成後に成功した最初の観測時刻より前へ広げない。
