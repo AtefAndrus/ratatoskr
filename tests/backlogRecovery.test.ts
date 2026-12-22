@@ -313,6 +313,10 @@ describe("停止中投稿の補完", () => {
       expect(sender.sent.filter((value) => value.startsWith("new-channel:"))).toEqual([
         "new-channel:https://x.com/example/status/offline-after-route",
       ]);
+      expect(sender.sent.filter((value) => value.startsWith("old-channel:"))).toEqual([
+        "old-channel:https://x.com/example/status/offline-before-route",
+        "old-channel:https://x.com/example/status/offline-after-route",
+      ]);
     } finally {
       context.db.close();
     }
@@ -497,6 +501,112 @@ describe("停止中投稿の補完", () => {
       expect(context.backlog.get(targetId)).toMatchObject({
         state: "complete",
         lastStopReason: "cursor_cycle",
+      });
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("途中で一度使ったカーソルへ戻ったときも、循環として完了にする", () => {
+    const context = createTestContext();
+    try {
+      const receiverId = addReceiver(context);
+      const targetId = addTarget(context, { handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      context.backlog.ensure(targetId);
+      context.backlog.startFromLatest(targetId, "cursor-1", "2026-09-03T00:00:00.000Z");
+      const savePage = (requestedCursor: string, bottomCursor: string): void =>
+        context.backlog.savePage({
+          targetId,
+          receiverId,
+          requestedCursor,
+          bottomCursor,
+          regularPostIds: [],
+          unpinnedPostTimesMs: [null],
+          hasUnknownEntries: false,
+          now: "2026-09-03T00:00:03.000Z",
+        });
+      savePage("cursor-1", "cursor-2");
+      expect(context.backlog.get(targetId)).toMatchObject({
+        state: "pending",
+        nextCursor: "cursor-2",
+        seenCursors: ["cursor-1"],
+      });
+      savePage("cursor-2", "cursor-1");
+      expect(context.backlog.get(targetId)).toMatchObject({
+        state: "complete",
+        nextCursor: null,
+        seenCursors: ["cursor-1", "cursor-2"],
+        lastStopReason: "cursor_cycle",
+      });
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("通常取得が失敗した間は補完を始めず、補完の取得が失敗したときはカーソルを残して理由を保存する", async () => {
+    const context = createTestContext();
+    try {
+      const receiverId = addReceiver(context);
+      const targetId = addTarget(context, { userId: "42", handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      setRouteCreatedAt(context.db, targetId, "2026-09-01T00:00:00.000Z");
+      const controller = new AbortController();
+      const failed = (fields: Partial<InternalTimelineFetchResult>) => ({
+        ...page([], null, [], 499),
+        ...fields,
+      });
+      const responses = [
+        failed({ responseStatus: 500, error: "HTTP 500" }),
+        failed({ parseError: "latest-unreadable" }),
+        page([post("3")], "cursor-1", ["3"], 498),
+        failed({ responseStatus: 500, error: "HTTP 500" }),
+        page([post("3")], "cursor-1", ["3"], 497),
+        failed({ parseError: "backfill-unreadable" }),
+      ];
+      const requests: Array<string | null> = [];
+      const progressBefore: unknown[] = [];
+      const client = {
+        async fetchUserTweetsAndReplies(
+          _target: { userId: string; handle: string },
+          cursor?: string,
+        ): Promise<InternalTimelineFetchResult> {
+          requests.push(cursor ?? null);
+          const progress = context.backlog.get(targetId);
+          progressBefore.push([progress?.nextCursor, progress?.lastStopReason]);
+          const response = responses.shift()!;
+          if (responses.length === 0) controller.abort();
+          return response;
+        },
+      } as unknown as XInternalGraphqlClient;
+      const collector = new InternalPollCollector({
+        receiverId,
+        receiverLabel: "receiver-a",
+        client,
+        targets: context.targets,
+        observations: context.observations,
+        backlog: context.backlog,
+        delivery: null,
+        selectTargets: (targets) => targets,
+        scheduler: fastScheduler(),
+      });
+
+      await collector.run(controller.signal);
+
+      expect(requests).toEqual([null, null, null, "cursor-1", null, "cursor-1"]);
+      expect(progressBefore).toEqual([
+        [null, null],
+        [null, null],
+        [null, null],
+        ["cursor-1", "page_saved"],
+        ["cursor-1", "HTTP 500"],
+        ["cursor-1", "HTTP 500"],
+      ]);
+      expect(context.backlog.get(targetId)).toMatchObject({
+        state: "pending",
+        nextCursor: "cursor-1",
+        lastStopReason: "backfill-unreadable",
+        leaseUntil: null,
       });
     } finally {
       context.db.close();
