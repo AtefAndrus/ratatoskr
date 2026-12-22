@@ -13,6 +13,7 @@ import {
   addTarget,
   createRecordingSender,
   createTestContext,
+  enqueueDelivery,
 } from "./helpers/database";
 
 describe("停止中投稿の補完", () => {
@@ -1003,7 +1004,7 @@ function enqueue(
   postId: string,
   queuedAt = "2026-09-03T00:00:00.000Z",
 ): void {
-  context.deliveries.enqueue({
+  enqueueDelivery(context, {
     targetId,
     routeId,
     postId,

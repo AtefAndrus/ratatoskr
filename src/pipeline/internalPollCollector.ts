@@ -1,7 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import type { BacklogRepository } from "../db/repositories/backlog";
-import type { InternalGraphqlRepository, NewTargetPost } from "../db/repositories/internalGraphql";
+import type {
+  InternalGraphqlRepository,
+  StoredTargetPost,
+} from "../db/repositories/internalGraphql";
 import type { TargetRecord, TargetRepository } from "../db/repositories/targets";
 import { mediaTypesFromJson } from "../mediaFilter";
 import { kindsFromTypesJson } from "../postKinds";
@@ -311,7 +314,7 @@ export class InternalPollCollector {
 export async function deliverNewInternalPosts(input: {
   delivery: DeliveryService;
   target: Pick<TargetRecord, "id" | "handle">;
-  posts: readonly NewTargetPost[];
+  posts: readonly StoredTargetPost[];
   attemptedAt: string;
   notBefore?: string;
   afterEnqueue?: () => void;

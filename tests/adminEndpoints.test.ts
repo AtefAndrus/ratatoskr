@@ -15,7 +15,13 @@ import { hmacSha256Hex } from "../src/http/hmac";
 import { xSnowflakeTimestampMs } from "../src/services/deliveryService";
 import { clearRecentLogs, logger } from "../src/utils/logger";
 import { generateClientTransactionId } from "../src/x/clientTransactionId";
-import { addReceiver, addTarget, createTestContext, recentPostId } from "./helpers/database";
+import {
+  addReceiver,
+  addTarget,
+  createTestContext,
+  enqueueDelivery,
+  recentPostId,
+} from "./helpers/database";
 
 const SECRET = "test-admin-secret";
 
@@ -378,7 +384,7 @@ describe("admin endpoints", () => {
       const route = context.routes.add({ targetId: target, guildId: "g", channelId: "c" }).route;
       context.backlog.ensure(target);
       context.backlog.startFromLatest(target, "cursor-1", "2026-09-03T00:00:00.000Z");
-      context.deliveries.enqueue({
+      enqueueDelivery(context, {
         targetId: target,
         routeId: route.id,
         postId: "1",
@@ -390,7 +396,7 @@ describe("admin endpoints", () => {
         queuedAt: "2026-09-03T00:00:00.000Z",
       });
       for (const postId of ["2", "3"]) {
-        context.deliveries.enqueue({
+        enqueueDelivery(context, {
           targetId: target,
           routeId: route.id,
           postId,
@@ -539,7 +545,7 @@ describe("admin endpoints", () => {
       for (const fetchedAt of ["2026-10-17T00:00:01.000Z", "2026-10-17T00:01:01.000Z"]) {
         context.observations.recordObservation({ ...observation, fetchedAt }, [post]);
       }
-      context.deliveries.enqueue({
+      enqueueDelivery(context, {
         targetId: target,
         routeId: route.id,
         postId: repostId,
@@ -661,7 +667,7 @@ describe("admin endpoints", () => {
         ],
       );
       const sourceRecordId = recorded.targetPosts[0]?.id ?? 0;
-      context.deliveries.enqueue({
+      enqueueDelivery(context, {
         targetId: target,
         routeId: route.id,
         postId: repostId,
@@ -742,7 +748,7 @@ describe("admin endpoints", () => {
       const secondRepost = recentPostId();
       const queued = "2026-10-15T00:00:00.000Z";
       const enqueue = (routeId: number, postId: string, postUrl: string, sourceRecordId: number) =>
-        context.deliveries.enqueue({
+        enqueueDelivery(context, {
           targetId: target,
           routeId,
           postId,

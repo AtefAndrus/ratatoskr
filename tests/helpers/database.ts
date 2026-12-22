@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 
 import { openDatabase } from "../../src/db";
 import { BacklogRepository } from "../../src/db/repositories/backlog";
-import { DeliveryRepository } from "../../src/db/repositories/deliveries";
+import { DeliveryRepository, type NewQueuedDelivery } from "../../src/db/repositories/deliveries";
 import { ExchangeRepository } from "../../src/db/repositories/exchanges";
 import { GuildSettingsRepository } from "../../src/db/repositories/guildSettings";
 import { InternalGraphqlRepository } from "../../src/db/repositories/internalGraphql";
@@ -71,6 +71,10 @@ export function addTarget(
     handle: input.handle,
     displayName: input.displayName ?? input.handle,
   }).id;
+}
+
+export function enqueueDelivery(context: TestContext, input: NewQueuedDelivery): void {
+  context.deliveries.enqueueBatch([input], () => {});
 }
 
 /**

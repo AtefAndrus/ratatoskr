@@ -6,7 +6,9 @@ import {
   watchListMessage,
   watchRemovedMessage,
 } from "../src/bot/messages";
-import { ALL_KINDS } from "../src/postKinds";
+import type { RouteKinds } from "../src/postKinds";
+
+const ALL_KINDS: RouteKinds = { posts: true, quotes: true, reposts: true, replies: true };
 
 describe("コマンド応答の Markdown", () => {
   test("送る種別は許可した種別を並べ、すべて許可なら「すべて」にする", () => {

@@ -1,13 +1,5 @@
-import { normalizeBearer, type XSessionCredentials } from "./credentials";
-
-// 応答が返らないままだと受信ループが終わらず、認証情報の載せ替えも停止処理も待ち続ける。
-// 呼び出し側の停止指示も合成する。要求を最大 4 回続けるため、timeout だけだとその総和ぶん待つ。
-const REQUEST_TIMEOUT_MS = 20_000;
-
-function requestSignal(signal: AbortSignal | undefined): AbortSignal {
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
-}
+import { type XSessionCredentials, xSessionHeaders } from "./credentials";
+import { requestSignal } from "./requestSignal";
 
 const USER_BY_SCREEN_NAME_URL =
   "https://x.com/i/api/graphql/2qvSHpkWTMS9i0zJAwDNiA/UserByScreenName";
@@ -200,15 +192,8 @@ async function request(
     method,
     signal: requestSignal(signal),
     headers: {
-      Authorization: normalizeBearer(credentials.bearerToken),
-      Cookie: `auth_token=${credentials.authToken}; ct0=${credentials.csrfToken}`,
+      ...xSessionHeaders(credentials),
       ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
-      Origin: "https://x.com",
-      Referer: "https://x.com/",
-      "x-csrf-token": credentials.csrfToken,
-      "x-twitter-active-user": "yes",
-      "x-twitter-auth-type": "OAuth2Session",
-      "x-twitter-client-language": "ja",
     },
     body,
   });

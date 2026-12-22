@@ -127,13 +127,6 @@ export class ReceiverRepository {
     return row === null ? null : this.toRecord(row);
   }
 
-  getByLabel(label: string): ReceiverRecord | null {
-    const row = this.db
-      .query(`${SELECT_RECEIVER} WHERE label = $label`)
-      .get({ label: normalizeLabel(label) }) as RawReceiver | null;
-    return row === null ? null : this.toRecord(row);
-  }
-
   listEnabled(): ReceiverRecord[] {
     const rows = this.db
       .query(`${SELECT_RECEIVER} WHERE enabled = 1 ORDER BY id`)

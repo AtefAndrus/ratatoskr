@@ -240,17 +240,17 @@ export class DeliveryService {
     return { postId: post.postId, reobserved, queueInputs, result };
   }
 
-  async drain(includeFailed = true): Promise<void> {
+  async drain(): Promise<void> {
     if (this.draining !== null) return await this.draining;
-    this.draining = this.drainReady(includeFailed).finally(() => {
+    this.draining = this.drainReady().finally(() => {
       this.draining = null;
     });
     return await this.draining;
   }
 
-  private async drainReady(includeFailed: boolean): Promise<void> {
+  private async drainReady(): Promise<void> {
     noteActivity("delivery.listReadyIds");
-    const readyIds = this.deliveries.listReadyIds(includeFailed);
+    const readyIds = this.deliveries.listReadyIds();
     await this.sendReadyIds(readyIds);
   }
 
