@@ -235,12 +235,6 @@ describe("内部 GraphQL からの Discord 通知", () => {
       await collector.run(controller.signal);
 
       expect(context.targets.getById(target)?.displayName).toBe("新名");
-      expect(
-        context.targets.resolveNotificationTarget({
-          authorHandle: "origin_user",
-          notificationTitle: "新名",
-        })?.id,
-      ).toBe(target);
     } finally {
       context.db.close();
     }

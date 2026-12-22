@@ -4,13 +4,13 @@ import { metrics } from "../utils/metrics";
 import { SharedPromiseCache } from "../utils/sharedPromiseCache";
 import type { XInternalGraphqlClient } from "../x/internalGraphql";
 
-/** 種別とメディアを覚えておく投稿の件数。通知が届いてから配信するまでの間だけ効けばよいので小さくてよい。 */
+/** 投稿を引いた結果を覚えておく投稿の件数。通知が届いてから配信するまでの間だけ効けばよいので小さくてよい。 */
 const DEFAULT_LIMIT = 500;
 
 type TweetLookupClient = Pick<XInternalGraphqlClient, "fetchTweetResult">;
 
 /**
- * 投稿 1 件の種別とメディアを、受信アカウントをまたいで一度だけ解決する。
+ * 投稿 1 件の種別、メディア、投稿者を、受信アカウントをまたいで一度だけ解決する。
  * 受信アカウントは全員が同じ投稿の通知を受け取るため、経路単位の重複排除より前に走るこの取得だけが
  * 受信台数分だけ重複する。解決中の Promise ごと共有して 1 回に畳む。
  * 投稿の種別は後から変わらないので、期限切れは設けず件数だけで打ち切る。
@@ -25,13 +25,27 @@ export class PostLookupCache {
     this.cache = new SharedPromiseCache<PostLookup>(limit);
   }
 
-  get(receiverId: number, client: TweetLookupClient, postId: string): Promise<PostLookup> {
-    return this.cache.get(postId, () => this.fetch(receiverId, client, postId));
+  /**
+   * ほかの受信アカウントの取得を待って失敗したら、自分で引き直す。
+   * 認証切れのようにアカウントごとの失敗で、正常な受信アカウントの通知まで落とさないため。
+   */
+  async get(receiverId: number, client: TweetLookupClient, postId: string): Promise<PostLookup> {
+    for (;;) {
+      let fetched = false;
+      try {
+        return await this.cache.get(postId, () => {
+          fetched = true;
+          return this.fetch(receiverId, client, postId);
+        });
+      } catch (error) {
+        if (fetched) throw error;
+      }
+    }
   }
 
   /**
    * 投稿 1 件を内部 GraphQL で引く。応答は調査用に外部交換記録へ残す。
-   * 投稿そのものを取得できなければ例外にする。共有キャッシュは失敗を捨てるので、次の通知で引き直せる。
+   * 投稿そのものを取得できないか、別の投稿が返れば例外にする。共有キャッシュは失敗を捨てるので、次の通知で引き直せる。
    * メディアが読めなかっただけなら成功として返す。取得は成立しており、種別は確定しているため。
    */
   private async fetch(
@@ -40,6 +54,11 @@ export class PostLookupCache {
     postId: string,
   ): Promise<PostLookup> {
     const result = await client.fetchTweetResult(postId);
+    const mismatch =
+      result.post === null || result.post.postId === postId
+        ? null
+        : `引いた投稿と違う ID の投稿が返りました: ${result.post.postId}`;
+    const error = result.error ?? result.parseError ?? mismatch;
     this.exchanges.record({
       source: "x_tweet_lookup",
       receiverId,
@@ -49,11 +68,11 @@ export class PostLookupCache {
       requestSummaryJson: JSON.stringify({ postId }),
       responseStatus: result.responseStatus,
       responseText: result.responseText,
-      error: result.error ?? result.parseError,
+      error,
     });
     metrics.increment("internal.tweet_lookups");
-    if (result.post === null) {
-      throw new Error(result.error ?? result.parseError ?? "投稿を取得できませんでした");
+    if (result.post === null || mismatch !== null) {
+      throw new Error(error ?? "投稿を取得できませんでした");
     }
     return postLookupFromPost(result.post);
   }

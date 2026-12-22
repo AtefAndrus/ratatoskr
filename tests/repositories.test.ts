@@ -65,36 +65,6 @@ describe("receivers", () => {
 });
 
 describe("targets", () => {
-  test("表示名で通知主体を確定し、重複時は投稿者ハンドルで解決する", () => {
-    const context = createTestContext();
-    try {
-      addTarget(context, { userId: "1", handle: "News", displayName: "ニュース" });
-      addTarget(context, { userId: "2", handle: "other", displayName: "ニュース" });
-      addTarget(context, { userId: "3", handle: "unique", displayName: "Unique" });
-
-      expect(
-        context.targets.resolveNotificationTarget({
-          authorHandle: "someone",
-          notificationTitle: "Unique",
-        })?.handle,
-      ).toBe("unique");
-      expect(
-        context.targets.resolveNotificationTarget({
-          authorHandle: "news",
-          notificationTitle: "ニュース",
-        })?.handle,
-      ).toBe("news");
-      expect(
-        context.targets.resolveNotificationTarget({
-          authorHandle: "nobody",
-          notificationTitle: "ニュース",
-        }),
-      ).toBeNull();
-    } finally {
-      context.db.close();
-    }
-  });
-
   test("ハンドル変更を user_id で追従し、受信アカウントごとの設定状況を持つ", () => {
     const context = createTestContext();
     try {
