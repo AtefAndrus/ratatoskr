@@ -10,7 +10,7 @@ function requestSignal(signal: AbortSignal | undefined): AbortSignal {
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
 }
 
-const PUSH_REGISTRATION_URL = "https://x.com/i/api/1.1/notifications/settings/login.json";
+export const PUSH_REGISTRATION_URL = "https://x.com/i/api/1.1/notifications/settings/login.json";
 
 export interface XPushRegistrationResult {
   requestedAt: string;
