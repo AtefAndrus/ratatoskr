@@ -21,16 +21,31 @@ function userResponse(enabled: boolean): string {
   });
 }
 
-/** 応答を順に返す fetch に差し替えて監視対象を設定し、保存されたやり取りを古い順に返す。 */
+interface Configured {
+  outcome: unknown;
+  /** 保存されたやり取り。古い順。 */
+  exchanges: ReturnType<TestContext["exchanges"]["listRecent"]>;
+  /** それぞれの要求を送った時点で、保存済みだったやり取りの数。 */
+  savedBefore: number[];
+}
+
+/** 応答を順に返す fetch に差し替えて、監視対象を設定する。 */
 async function configure(
-  responses: Array<Response | Error>,
-): Promise<{ outcome: unknown; exchanges: ReturnType<TestContext["exchanges"]["listRecent"]> }> {
+  responses: Array<Response | Error | ((init: RequestInit) => Response)>,
+  signal?: AbortSignal,
+): Promise<Configured> {
   const context = createTestContext();
-  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () => {
+  const saved = () => context.exchanges.listRecent(10, "x_target_notifications");
+  const savedBefore: number[] = [];
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
+    _url: unknown,
+    init: RequestInit,
+  ) => {
+    savedBefore.push(saved().length);
     const next = responses.shift();
     if (next === undefined) throw new Error("予定に無い要求");
     if (next instanceof Error) throw next;
-    return next;
+    return typeof next === "function" ? next(init) : next;
   }) as unknown as typeof fetch);
   try {
     const supervisor = new ReceiverSupervisor({
@@ -41,12 +56,9 @@ async function configure(
     });
     const receiver = context.receivers.getById(addReceiver(context))!;
     const outcome = await supervisor
-      .configureTarget(receiver, "example")
+      .configureTarget(receiver, "example", signal)
       .catch((error: unknown) => error);
-    return {
-      outcome,
-      exchanges: context.exchanges.listRecent(10, "x_target_notifications").toReversed(),
-    };
+    return { outcome, exchanges: saved().toReversed(), savedBefore };
   } finally {
     fetchSpy.mockRestore();
     context.db.close();
@@ -54,8 +66,8 @@ async function configure(
 }
 
 describe("監視対象の設定で X とやり取りした記録", () => {
-  test("成功した設定は、すべての応答を順に保存する", async () => {
-    const { outcome, exchanges } = await configure([
+  test("成功した設定は、応答を受け取るたびに、すべての応答を保存する", async () => {
+    const { outcome, exchanges, savedBefore } = await configure([
       new Response(userResponse(false)),
       new Response("followed"),
       new Response("updated"),
@@ -63,6 +75,7 @@ describe("監視対象の設定で X とやり取りした記録", () => {
     ]);
 
     expect(outcome).toMatchObject({ userId: "42", handle: "example" });
+    expect(savedBefore).toEqual([0, 1, 2, 3]);
     expect(
       exchanges.map(({ method, url, responseText }) => [
         method,
@@ -109,9 +122,10 @@ describe("監視対象の設定で X とやり取りした記録", () => {
   });
 
   test("応答が返らなかった要求は、状態コードと本文を空にして理由を保存する", async () => {
-    const { outcome, exchanges } = await configure([new Error("connection reset")]);
+    const failure = new Error("connection reset");
+    const { outcome, exchanges } = await configure([failure]);
 
-    expect(outcome).toEqual(new Error("connection reset"));
+    expect(outcome).toBe(failure);
     expect(exchanges).toMatchObject([
       {
         method: "GET",
@@ -126,7 +140,33 @@ describe("監視対象の設定で X とやり取りした記録", () => {
   test("成功の状態コードで読めない本文が返ったときも、その本文を保存する", async () => {
     const { outcome, exchanges } = await configure([new Response("<html>")]);
 
-    expect(outcome).toBeInstanceOf(Error);
+    expect(outcome).toBeInstanceOf(SyntaxError);
     expect(exchanges).toMatchObject([{ responseStatus: 200, responseText: "<html>", error: null }]);
+  });
+
+  test("本文を読み取れなかった応答は、状態コードと理由を保存する", async () => {
+    const failure = new Error("body aborted");
+    const body = new ReadableStream({ start: (controller) => controller.error(failure) });
+    const { outcome, exchanges } = await configure([new Response(body, { status: 502 })]);
+
+    expect(outcome).toBe(failure);
+    expect(exchanges).toMatchObject([
+      { responseStatus: 502, responseText: null, error: "body aborted" },
+    ]);
+  });
+
+  test("停止の指示を X への要求へ渡す", async () => {
+    const controller = new AbortController();
+    const { outcome } = await configure(
+      [
+        (init) => {
+          controller.abort();
+          throw new Error(`aborted=${init.signal?.aborted}`);
+        },
+      ],
+      controller.signal,
+    );
+
+    expect(outcome).toEqual(new Error("aborted=true"));
   });
 });
