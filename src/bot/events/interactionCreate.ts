@@ -6,7 +6,7 @@ import {
   PermissionFlagsBits,
 } from "discord.js";
 
-import { isLinkDomain } from "../../db/repositories/guildSettings";
+import { isLinkDomain } from "../../linkDomain";
 import { isMediaFilter } from "../../mediaFilter";
 import { POST_KINDS, type RouteKinds } from "../../postKinds";
 import { WatchServiceError, type WatchService } from "../../services/watchService";

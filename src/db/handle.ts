@@ -1,4 +1,4 @@
-import { LINK_DOMAINS } from "./repositories/guildSettings";
+import { LINK_DOMAINS } from "../linkDomain";
 
 /**
  * URL 形式の入力で受け付けるホスト。書き換え先ドメインを含めるのは、

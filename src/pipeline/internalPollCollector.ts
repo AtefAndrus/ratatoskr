@@ -14,7 +14,7 @@ import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
 import { AdaptivePollScheduler, type PollCompletion } from "../x/adaptivePollScheduler";
-import type { XInternalGraphqlClient } from "../x/internalGraphql";
+import type { InternalTimelineFetchResult, XInternalGraphqlClient } from "../x/internalGraphql";
 import type { InternalTimelinePost } from "../x/internalPosts";
 import { xSnowflakeTimestampMs } from "../x/snowflake";
 
@@ -64,6 +64,11 @@ export interface InternalPollCollectorDependencies {
   onPollResponse?: (responseStatus: number | null) => void;
   scheduler?: AdaptivePollScheduler;
 }
+
+/** 最新のページの取得か、停止中の投稿をさかのぼる補完の取得か。 */
+type PollMode =
+  | { kind: "latest"; initializesBacklog: boolean }
+  | { kind: "backfill"; cursor: string; notBefore: string };
 
 /**
  * 監視対象本人のタイムラインを適応間隔で取得し、Web Push が拾わない返信などを補完する。
@@ -160,12 +165,16 @@ export class InternalPollCollector {
       noteActivity(`backlog.acquire ${this.deps.receiverLabel}/${target.handle}`);
       const progress = this.deps.backlog.acquire(target.id, this.deps.receiverId, now, leaseUntil);
       if (progress !== null && progress.nextCursor !== null) {
-        return await this.pollTarget(target, signal, progress.nextCursor, progress.notBefore);
+        return await this.pollTarget(target, signal, {
+          kind: "backfill",
+          cursor: progress.nextCursor,
+          notBefore: progress.notBefore,
+        });
       }
     }
     noteActivity(`backlog.prepareForStartup ${this.deps.receiverLabel}/${target.handle}`);
     const initializesBacklog = this.deps.backlog.prepareForStartup(target.id);
-    const summary = await this.pollTarget(target, signal, undefined, undefined, initializesBacklog);
+    const summary = await this.pollTarget(target, signal, { kind: "latest", initializesBacklog });
     const progress = this.deps.backlog.get(target.id);
     if (progress?.state === "pending" && progress.nextCursor !== null) {
       this.backfillNext.add(target.id);
@@ -191,11 +200,12 @@ export class InternalPollCollector {
   private async pollTarget(
     target: TargetRecord,
     signal: AbortSignal,
-    cursor?: string,
-    backfillNotBefore?: string,
-    initializesBacklog = false,
+    mode: PollMode,
   ): Promise<InternalPollSummary> {
-    const result = await this.deps.client.fetchUserTweetsAndReplies(target, cursor);
+    const result = await this.deps.client.fetchUserTweetsAndReplies(
+      target,
+      mode.kind === "backfill" ? mode.cursor : undefined,
+    );
     // 保存や配信で落ちても認証の判断材料は失わないよう、応答を得た時点で先に渡す。
     // 停止後に返ってきた応答は使わない。古い認証情報の結果が次のループへ持ち越される。
     if (!signal.aborted) this.deps.onPollResponse?.(result.responseStatus);
@@ -232,45 +242,20 @@ export class InternalPollCollector {
         isTargetAuthor: post.authorUserId === target.userId ? 1 : 0,
       })),
     );
-    const saveBacklogProgress = (): void => {
-      if (cursor === undefined) {
-        if (initializesBacklog && result.error === null && result.parseError === null) {
-          this.deps.backlog.startFromLatestOnce(target.id, result.bottomCursor, result.completedAt);
-        }
-      } else if (result.error !== null || result.parseError !== null) {
-        this.deps.backlog.stop(
-          target.id,
-          this.deps.receiverId,
-          result.error ?? result.parseError ?? "unknown_error",
-          result.completedAt,
-        );
-      } else {
-        this.deps.backlog.savePage({
-          targetId: target.id,
-          receiverId: this.deps.receiverId,
-          requestedCursor: cursor,
-          bottomCursor: result.bottomCursor,
-          regularPostIds: result.regularPostIds,
-          unpinnedPostTimesMs: result.unpinnedPostIds.map(xSnowflakeTimestampMs),
-          hasUnknownEntries: result.hasUnknownEntries,
-          now: result.completedAt,
-        });
-      }
-    };
-    const deliveryResult =
-      this.deps.delivery === null
-        ? (() => {
-            saveBacklogProgress();
-            return { sent: 0, failed: 0, skipped: 0, filtered: 0, suppressed: 0 };
-          })()
-        : await deliverNewInternalPosts({
-            delivery: this.deps.delivery,
-            target,
-            posts: stored.targetPosts,
-            attemptedAt: result.completedAt,
-            afterEnqueue: saveBacklogProgress,
-            ...(backfillNotBefore === undefined ? {} : { notBefore: backfillNotBefore }),
-          });
+    const saveBacklogProgress = (): void => this.saveBacklogProgress(target, mode, result);
+    let deliveryResult = { sent: 0, failed: 0, skipped: 0, filtered: 0, suppressed: 0 };
+    if (this.deps.delivery === null) {
+      saveBacklogProgress();
+    } else {
+      deliveryResult = await deliverNewInternalPosts({
+        delivery: this.deps.delivery,
+        target,
+        posts: stored.targetPosts,
+        attemptedAt: result.completedAt,
+        afterEnqueue: saveBacklogProgress,
+        ...(mode.kind === "backfill" ? { notBefore: mode.notBefore } : {}),
+      });
+    }
     this.refreshDisplayName(target, result.posts);
     return {
       target: target.handle,
@@ -288,6 +273,34 @@ export class InternalPollCollector {
       deliverySkipped: deliveryResult.skipped,
       deliverySuppressed: deliveryResult.suppressed,
     };
+  }
+
+  private saveBacklogProgress(
+    target: TargetRecord,
+    mode: PollMode,
+    result: InternalTimelineFetchResult,
+  ): void {
+    const failure = result.error ?? result.parseError;
+    if (mode.kind === "latest") {
+      if (mode.initializesBacklog && failure === null) {
+        this.deps.backlog.startFromLatestOnce(target.id, result.bottomCursor, result.completedAt);
+      }
+      return;
+    }
+    if (failure !== null) {
+      this.deps.backlog.stop(target.id, this.deps.receiverId, failure, result.completedAt);
+      return;
+    }
+    this.deps.backlog.savePage({
+      targetId: target.id,
+      receiverId: this.deps.receiverId,
+      requestedCursor: mode.cursor,
+      bottomCursor: result.bottomCursor,
+      regularPostIds: result.regularPostIds,
+      unpinnedPostTimesMs: result.unpinnedPostIds.map(xSnowflakeTimestampMs),
+      hasUnknownEntries: result.hasUnknownEntries,
+      now: result.completedAt,
+    });
   }
 
   /**
