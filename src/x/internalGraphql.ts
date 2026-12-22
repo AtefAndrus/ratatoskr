@@ -6,6 +6,7 @@ import {
   type TransactionPair,
 } from "./clientTransactionId";
 import { type XSessionCredentials, xSessionHeaders } from "./credentials";
+import { requestSignal } from "./requestSignal";
 
 const API_DOCUMENT_URL =
   "https://raw.githubusercontent.com/fa0311/TwitterInternalAPIDocument/refs/heads/develop/docs/json/API.json";
@@ -267,7 +268,7 @@ export class XInternalGraphqlClient {
           Referer: input.referer,
           "x-client-transaction-id": transactionId,
         },
-        signal: AbortSignal.timeout(20_000),
+        signal: requestSignal(),
       });
       responseStatus = response.status;
       // 転送先の 404 は、この要求に付けた transaction ID を X が拒否したことを示さないので数えない。

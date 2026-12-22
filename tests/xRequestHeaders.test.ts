@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import { XInternalGraphqlClient } from "../src/x/internalGraphql";
 import { registerXPushSubscription } from "../src/x/pushRegistration";
@@ -19,7 +19,12 @@ const SESSION_HEADERS = {
   "x-twitter-client-language": "ja",
 };
 
-function recordingFetch(seen: Array<{ url: string; init: RequestInit }>): typeof fetch {
+interface SeenRequest {
+  url: string;
+  init: RequestInit;
+}
+
+function recordingFetch(seen: SeenRequest[]): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     seen.push({ url, init: init! });
@@ -41,24 +46,28 @@ function recordingFetch(seen: Array<{ url: string; init: RequestInit }>): typeof
   }) as typeof fetch;
 }
 
+function graphqlClient(fetchImplementation: typeof fetch): XInternalGraphqlClient {
+  return new XInternalGraphqlClient(
+    credentials,
+    {
+      operations: {
+        UserTweetsAndReplies: { queryId: "query", features: {} },
+        TweetResultByRestId: { queryId: "lookup", features: {} },
+      },
+      pairs: [{ verification: "AQID", animationKey: "k" }],
+    },
+    fetchImplementation,
+  );
+}
+
 function headersOf(request: { init: RequestInit } | undefined): Record<string, string> {
   return Object.fromEntries(new Headers(request?.init.headers).entries());
 }
 
 describe("X への要求ヘッダー", () => {
   test("内部 GraphQL は Accept、投稿ごとの Referer、transaction ID を加える", async () => {
-    const seen: Array<{ url: string; init: RequestInit }> = [];
-    const client = new XInternalGraphqlClient(
-      credentials,
-      {
-        operations: {
-          UserTweetsAndReplies: { queryId: "query", features: {} },
-          TweetResultByRestId: { queryId: "lookup", features: {} },
-        },
-        pairs: [{ verification: "AQID", animationKey: "k" }],
-      },
-      recordingFetch(seen),
-    );
+    const seen: SeenRequest[] = [];
+    const client = graphqlClient(recordingFetch(seen));
 
     await client.fetchUserTweetsAndReplies({ userId: "42", handle: "example" });
     await client.fetchTweetResult("123");
@@ -68,13 +77,13 @@ describe("X への要求ヘッダー", () => {
         ...SESSION_HEADERS,
         accept: "application/json",
         referer,
-        "x-client-transaction-id": expect.any(String),
+        "x-client-transaction-id": expect.stringMatching(/^[A-Za-z0-9+/]+$/),
       })),
     );
   });
 
   test("監視対象の設定は、本文のある要求にだけ Content-Type を加える", async () => {
-    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const seen: SeenRequest[] = [];
 
     await configureTargetNotifications(credentials, "example", recordingFetch(seen));
 
@@ -83,7 +92,7 @@ describe("X への要求ヘッダー", () => {
   });
 
   test("Web Push の登録は JSON の Content-Type を加える", async () => {
-    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const seen: SeenRequest[] = [];
 
     await registerXPushSubscription(credentials, session, keys, recordingFetch(seen));
 
@@ -93,32 +102,76 @@ describe("X への要求ヘッダー", () => {
   });
 });
 
-describe("X への要求の停止", () => {
-  for (const [name, send] of [
-    [
-      "監視対象の設定",
-      (fetchImplementation: typeof fetch, signal?: AbortSignal) =>
+describe("X への要求の時間切れと停止", () => {
+  const requests: Array<{
+    name: string;
+    count: number;
+    stoppable: boolean;
+    send: (fetchImplementation: typeof fetch, signal?: AbortSignal) => Promise<unknown>;
+  }> = [
+    {
+      name: "内部 GraphQL",
+      count: 1,
+      stoppable: false,
+      send: (fetchImplementation) =>
+        graphqlClient(fetchImplementation).fetchUserTweetsAndReplies({
+          userId: "42",
+          handle: "example",
+        }),
+    },
+    {
+      name: "監視対象の設定",
+      count: 4,
+      stoppable: true,
+      send: (fetchImplementation, signal) =>
         configureTargetNotifications(credentials, "example", fetchImplementation, signal),
-    ],
-    [
-      "Web Push の登録",
-      (fetchImplementation: typeof fetch, signal?: AbortSignal) =>
+    },
+    {
+      name: "Web Push の登録",
+      count: 1,
+      stoppable: true,
+      send: (fetchImplementation, signal) =>
         registerXPushSubscription(credentials, session, keys, fetchImplementation, signal),
-    ],
-  ] as const) {
-    test(`${name}は呼び出し側の停止指示を要求へ伝え、指示が無くても時間切れを付ける`, async () => {
-      const seen: Array<{ url: string; init: RequestInit }> = [];
+    },
+  ];
+
+  for (const { name, count, stoppable, send } of requests) {
+    test(`${name}は、どの要求も 20 秒の時間切れで止まる`, async () => {
+      const timeoutSpy = spyOn(AbortSignal, "timeout");
+      try {
+        for (const caller of stoppable ? [undefined, new AbortController().signal] : [undefined]) {
+          const timeout = new AbortController();
+          timeoutSpy.mockReturnValue(timeout.signal);
+          const seen: SeenRequest[] = [];
+
+          await send(recordingFetch(seen), caller);
+          expect(seen.map((request) => request.init.signal?.aborted)).toEqual(
+            Array.from({ length: count }, () => false),
+          );
+          timeout.abort();
+          expect(seen.map((request) => request.init.signal?.aborted)).toEqual(
+            Array.from({ length: count }, () => true),
+          );
+        }
+        expect(new Set(timeoutSpy.mock.calls.map(([milliseconds]) => milliseconds))).toEqual(
+          new Set([20_000]),
+        );
+      } finally {
+        timeoutSpy.mockRestore();
+      }
+    });
+
+    if (!stoppable) continue;
+    test(`${name}は、どの要求も呼び出し側の停止指示で止まる`, async () => {
+      const seen: SeenRequest[] = [];
       const controller = new AbortController();
 
       await send(recordingFetch(seen), controller.signal);
-      const withCaller = seen[0]!.init.signal!;
-      expect(withCaller.aborted).toBe(false);
       controller.abort();
-      expect(withCaller.aborted).toBe(true);
 
-      seen.length = 0;
-      await send(recordingFetch(seen));
-      expect(seen[0]!.init.signal).toBeInstanceOf(AbortSignal);
+      expect(seen.map((request) => request.init.signal?.aborted)).toEqual(
+        Array.from({ length: count }, () => true),
+      );
     });
   }
 });
