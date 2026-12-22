@@ -1,8 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
 
 import * as autopush from "../src/autopush/client";
+import { AuthFailureTracker } from "../src/services/authFailureTracker";
 import { ensurePushSubscription } from "../src/services/pushSubscription";
-import { getRecentLogs } from "../src/utils/logger";
+import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
+import { clearRecentLogs, getRecentLogs } from "../src/utils/logger";
+import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphql";
 import { XPushRegistrationError } from "../src/x/pushRegistration";
 import { addReceiver, createTestContext, type TestContext } from "./helpers/database";
 
@@ -32,11 +35,69 @@ function register(
   });
 }
 
+/** AutoPush が発行する購読を、呼ぶたびに番号を増やして返す偽の関数へ差し替える。 */
+function issueSubscriptions() {
+  let issued = 0;
+  return spyOn(autopush, "registerAutopush").mockImplementation(async () => {
+    issued += 1;
+    return {
+      uaid: `uaid-${issued}`,
+      channelId: `channel-${issued}`,
+      endpoint: `https://push.example/new-${issued}`,
+    };
+  });
+}
+
+/**
+ * 監督を動かし、`listens` の順に AutoPush の受信を終わらせる。
+ * 尽きた後の受信は、停止の指示まで続ける。
+ */
+async function supervise(
+  context: TestContext,
+  listens: Error[],
+): Promise<{ uaids: string[]; outcomes: string[]; registeredAt: string | null | undefined }> {
+  const controller = new AbortController();
+  const supervisor = new ReceiverSupervisor({
+    ...context,
+    delivery: null,
+    internalGraphqlConfiguration: new InternalGraphqlConfigurationProvider(() => {}),
+    internalPollEnabled: false,
+  });
+  const uaids: string[] = [];
+  let registeredAt: string | null | undefined;
+  const spies = [
+    issueSubscriptions(),
+    spyOn(globalThis, "fetch").mockImplementation(
+      (async () => new Response("{}")) as unknown as typeof fetch,
+    ),
+    spyOn(autopush, "listenAutopush").mockImplementation(async (session) => {
+      uaids.push(session.uaid);
+      const failure = listens.shift();
+      if (failure !== undefined) throw failure;
+      registeredAt = supervisor.statuses()[0]?.pushRegisteredAt;
+      controller.abort();
+    }),
+  ];
+  const recordOutcome = spyOn(AuthFailureTracker.prototype, "record");
+  try {
+    await supervisor.run(controller.signal);
+    return {
+      uaids,
+      outcomes: recordOutcome.mock.calls.map(([outcome]) => outcome),
+      registeredAt,
+    };
+  } finally {
+    recordOutcome.mockRestore();
+    for (const spy of spies) spy.mockRestore();
+  }
+}
+
 describe("Web Push の購読の用意", () => {
   test("X への登録が通ったら時刻とやり取りを保存し、次からは X を呼ばない", async () => {
     const context = createTestContext();
     try {
       const id = addSubscribedReceiver(context);
+      clearRecentLogs();
       const bodies: unknown[] = [];
       const respond = async (init: RequestInit) => {
         bodies.push(JSON.parse(String(init.body)));
@@ -79,9 +140,11 @@ describe("Web Push の購読の用意", () => {
           }),
         },
       ]);
-      expect(getRecentLogs({ level: "info", lines: 1 })[0]).toContain(
-        'Web Push subscription registered with X {"receiver":"receiver-a"}',
-      );
+      expect(getRecentLogs({ level: "info" })).toEqual([
+        expect.stringContaining(
+          'Web Push subscription registered with X {"receiver":"receiver-a"}',
+        ),
+      ]);
     } finally {
       context.db.close();
     }
@@ -146,17 +209,23 @@ describe("Web Push の購読の用意", () => {
     }
   });
 
-  test("やり取りを保存できなかったら、登録済みにしない", async () => {
+  test("X が成功を返しても保存に失敗したら、その失敗を残して未登録のままにする", async () => {
     const context = createTestContext();
     try {
       const id = addSubscribedReceiver(context);
-      spyOn(context.exchanges, "record").mockImplementation(() => {
-        throw new Error("disk full");
-      });
+      const record = context.exchanges.record.bind(context.exchanges);
+      spyOn(context.exchanges, "record")
+        .mockImplementation(record)
+        .mockImplementationOnce(() => {
+          throw new Error("disk full");
+        });
 
       await expect(register(context, id, async () => new Response("{}"))).rejects.toThrow(
         "disk full",
       );
+      expect(context.exchanges.listRecent(10)).toMatchObject([
+        { source: "x_push_registration", responseStatus: null, error: "disk full" },
+      ]);
       expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
     } finally {
       context.db.close();
@@ -165,21 +234,16 @@ describe("Web Push の購読の用意", () => {
 
   test("購読が無いときと取り直しを頼まれたときは、AutoPush から購読を取って X へ登録する", async () => {
     const context = createTestContext();
-    let issued = 0;
-    const registerAutopush = spyOn(autopush, "registerAutopush").mockImplementation(async () => {
-      issued += 1;
-      return {
-        uaid: `uaid-${issued}`,
-        channelId: `channel-${issued}`,
-        endpoint: `https://push.example/new-${issued}`,
-      };
-    });
+    const registerAutopush = issueSubscriptions();
     try {
       const id = addReceiver(context);
-      const tokens: unknown[] = [];
+      clearRecentLogs();
+      const sent: unknown[] = [];
       const respond = async (init: RequestInit) => {
-        const body = JSON.parse(String(init.body)) as { push_device_info: { token: string } };
-        tokens.push(body.push_device_info.token);
+        const { push_device_info: info } = JSON.parse(String(init.body)) as {
+          push_device_info: Record<string, unknown>;
+        };
+        sent.push([info.token, info.encryption_key1, info.encryption_key2]);
         return new Response("{}");
       };
 
@@ -187,20 +251,60 @@ describe("Web Push の購読の用意", () => {
       await register(context, id, respond);
       const renewed = await register(context, id, respond, { renew: true });
 
-      expect(tokens).toEqual(["https://push.example/new-1", "https://push.example/new-2"]);
-      expect(first).toMatchObject({
-        authVerified: true,
-        receiver: { push: { session: { uaid: "uaid-1", channelId: "channel-1" } } },
-      });
-      expect(renewed).toMatchObject({
-        authVerified: true,
-        receiver: { push: { session: { uaid: "uaid-2", channelId: "channel-2" } } },
-      });
-      expect(renewed.receiver.push?.registeredAt).toEqual(expect.any(String));
-      expect(renewed.receiver.push?.keys.publicKey).not.toBe(first.receiver.push?.keys.publicKey);
+      const [firstPush, renewedPush] = [first.receiver.push!, renewed.receiver.push!];
+      expect(sent).toEqual([
+        ["https://push.example/new-1", firstPush.keys.publicKey, firstPush.keys.authSecret],
+        ["https://push.example/new-2", renewedPush.keys.publicKey, renewedPush.keys.authSecret],
+      ]);
+      expect(firstPush.keys.publicKey).not.toBe("");
+      expect(renewedPush.keys.publicKey).not.toBe(firstPush.keys.publicKey);
+      expect(firstPush.session).toMatchObject({ uaid: "uaid-1", channelId: "channel-1" });
+      expect(renewedPush.session).toMatchObject({ uaid: "uaid-2", channelId: "channel-2" });
+      expect(renewedPush.registeredAt).toEqual(expect.any(String));
+      expect([first.authVerified, renewed.authVerified]).toEqual([true, true]);
       expect(context.receivers.getById(id)).toEqual(renewed.receiver);
+      expect(
+        getRecentLogs({ level: "info" }).filter((line) =>
+          line.includes("AutoPush subscription created"),
+        ),
+      ).toHaveLength(2);
     } finally {
       registerAutopush.mockRestore();
+      context.db.close();
+    }
+  });
+});
+
+describe("ReceiverSupervisor が用意する購読", () => {
+  test("起動時は保存済みの購読を使い、X へ登録したときだけ認証の成功に数える", async () => {
+    const context = createTestContext();
+    try {
+      const id = addSubscribedReceiver(context);
+
+      const registering = await supervise(context, []);
+      const registeredAt = context.receivers.getById(id)?.push?.registeredAt;
+      expect(registering).toEqual({ uaids: ["uaid"], outcomes: ["ok"], registeredAt });
+      expect(registeredAt).toEqual(expect.any(String));
+
+      expect(await supervise(context, [])).toEqual({ uaids: ["uaid"], outcomes: [], registeredAt });
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("AutoPush の UAID が変わったら、購読を取り直してからつなぎ直す", async () => {
+    const context = createTestContext();
+    try {
+      const id = addSubscribedReceiver(context);
+      context.receivers.markPushRegistered(id, "2026-01-01T00:00:00.000Z");
+
+      const result = await supervise(context, [new autopush.AutopushUaidChangedError("other")]);
+
+      expect(result.uaids).toEqual(["uaid", "uaid-1"]);
+      expect(result.outcomes).toEqual(["ok"]);
+      expect(result.registeredAt).not.toBe("2026-01-01T00:00:00.000Z");
+      expect(context.receivers.getById(id)?.push?.session.uaid).toBe("uaid-1");
+    } finally {
       context.db.close();
     }
   });
