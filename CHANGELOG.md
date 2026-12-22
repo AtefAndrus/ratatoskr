@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.9.2] - 2026-12-22
+
+
+### Dependencies
+
+- Update oxc toolchain (#100)
+- Update all non-major dependencies (#112)
+- Update jdx/mise-action action to v5.6.2 (#113)
+- Update dependency jdx/mise to v2026.12.10 (#114)
+
+
+### Documentation
+
+- デプロイ先に固有の手順を公開の文書から外し、.ops から読む (#109)
+- README をほかの Discord Bot の OSS に近い構成にする (#128)
+
+
+### Fixed
+
+- 監視対象の設定が失敗したときも X の応答を保存する (#119)
+- CLI で入力した認証情報が壊れた形で保存されるのを防ぐ (#132)
+- 送信後の記録に失敗した投稿が起動まで残るのを防ぐ (#133)
+- 名前の重なる監視対象に Web Push の通知を取り違えない (#134)
+- ほかのアカウントに移ったユーザー名を登録できるようにする (#135)
+
+
+### Refactoring
+
+- X への要求ヘッダーと時間切れの組み立てを 1 か所にまとめる (#115)
+- 使われていない関数と戻り値を消す (#116)
+- /watch の処理をサブコマンドごとの関数に分ける (#117)
+- Web Push の購読の用意を受信の監督から分ける (#118)
+- 重複した小さな関数と型を 1 か所にまとめる (#120)
+- 内部 GraphQL の要求、設定、応答の解析をファイルで分ける (#121)
+- 停止中の投稿の補完を終える条件と、取得の種類を読みやすくする (#122)
+- 投稿 URL のドメインの定義と規則を 1 か所にまとめる (#123)
+- 送信キューに入れた結果と投稿の対応を単純にする (#125)
+- 管理 API の一覧のクエリの読み取りと、受け付ける値の定義をまとめる (#127)
+- 同じ内容の型の定義を 1 つにまとめる (#129)
+
+
+### Testing
+
+- 偽の GraphQL クライアントの型変換を unknown 経由に揃える (#111)
+- 壊しても通っていた確認を、壊れたら落ちるようにする (#124)
+- テストの組み立ての重複を helpers にまとめる (#130)
+
+
 ## [0.9.1] - 2026-12-15
 
 
@@ -359,6 +407,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.9.2]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.10...v0.9.0
 [0.8.10]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.9...v0.8.10
