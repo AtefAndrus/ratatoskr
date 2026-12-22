@@ -20,7 +20,8 @@ export async function upsertEnvValue(filePath: string, name: string, value: stri
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
   }
   const line = `${name}=${formatValue(value)}`;
-  const index = lines.findIndex((existing) => existing.trimStart().startsWith(`${name}=`));
+  const assignment = new RegExp(`^\\s*${name}\\s*=`);
+  const index = lines.findIndex((existing) => assignment.test(existing));
   if (index >= 0) {
     lines[index] = line;
   } else {
@@ -46,15 +47,17 @@ export async function upsertEnvValue(filePath: string, name: string, value: stri
 }
 
 /**
- * Bun の自動読み込みと loadEnvFile のどちらで読んでも、元の値に戻る書き方にする。
- * エスケープを使わないのは、loadEnvFile が戻さず、Bun も引用符のエスケープを戻さないため。
- * $ は Bun が変数として展開し、\ は引用符の中で Bun だけが解釈するので、受け付けない。
+ * Bun の自動読み込みと loadEnvFile のどちらで読んでも、元の値に戻る書き方を選ぶ。
+ * 引用符や $ をエスケープしないのは、loadEnvFile が戻さず、Bun も引用符のエスケープを戻さないため。
  */
 function formatValue(value: string): string {
-  if (/[$\\]/.test(value) || (value.includes('"') && value.includes("'"))) {
-    throw new Error("値に $ と \\ は含められません。\" と ' を両方とも含めることもできません");
+  // Bun は、引用符の種類によらず $NAME を変数として展開し、\$ を $ に戻す。
+  if (!/\$[A-Za-z0-9_{]|\\\$/.test(value)) {
+    if (!/[\s#]|^["'`]/.test(value)) return value;
+    if (!/["\\]/.test(value)) return `"${value}"`;
+    if (!value.includes("'") && !value.endsWith("\\")) return `'${value}'`;
   }
-  if (!/[\s#"'`]/.test(value)) return value;
-  const quote = value.includes('"') ? "'" : '"';
-  return `${quote}${value}${quote}`;
+  throw new Error(
+    "読み込むときに元に戻せない値です。変数の形の $、または引用符や \\ と空白の組み合わせを含みます",
+  );
 }
