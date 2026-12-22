@@ -89,7 +89,7 @@ Bot がそのチャンネルで `Embed Links` 権限を持っていれば、Disc
      ghcr.io/atefandrus/ratatoskr:<tag>
    ```
 
-3. 受信用の X アカウントを登録する。Cookie の値は、実行した後に非表示で入力する。
+3. `docker logs ratatoskr` に `HTTP server started` が出たら、受信用の X アカウントを登録する。Cookie の値は、実行した後に非表示で入力する。
 
    ```bash
    docker exec -it ratatoskr bun run src/cli.ts receiver:add main
