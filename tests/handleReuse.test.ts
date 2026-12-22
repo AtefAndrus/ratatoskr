@@ -208,7 +208,7 @@ describe("X 側の設定でのユーザー ID の照合", () => {
     const { outcome, methods } = await configure([userResponse(false)], "1");
 
     expect(outcome).toEqual(
-      new Error(
+      new TargetUserMismatchError(
         "@example は、別の X アカウントが使っています。監視対象のアカウント名が変わった可能性があります。",
       ),
     );
@@ -223,7 +223,7 @@ describe("X 側の設定でのユーザー ID の照合", () => {
 
     const { outcome } = await configure([userResponse(false), {}, {}, other]);
 
-    expect(outcome).toBeInstanceOf(Error);
+    expect(outcome).toBeInstanceOf(TargetUserMismatchError);
     expect(String(outcome)).toContain("別の X アカウントが使っています");
   });
 
@@ -281,21 +281,36 @@ describe("同じユーザー名の監視対象の定期の取得", () => {
     expect(polled.toSorted()).toEqual(["1", "2"]);
   });
 
+  test("応答にユーザー名が無ければ、取得の間に保存された名前を戻さない", async () => {
+    const { context } = await pollBoth(null);
+    try {
+      expect(context.targets.getByUserId("1")?.handle).toBe("renamed");
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("Discord への送信を待つ前に、応答にある本人の投稿からユーザー名を更新する", async () => {
     const handlesAtDelivery: string[] = [];
     const { context } = await pollBoth("Renamed", (target) => handlesAtDelivery.push(target));
     try {
       expect(handlesAtDelivery.toSorted()).toEqual(["renamed", "shared"]);
-      expect(context.targets.listAll()).toMatchObject([{ ...FORMER, handle: "renamed" }, CURRENT]);
+      expect(context.targets.listAll()).toMatchObject([
+        { userId: "1", handle: "renamed", displayName: "新しい表示名" },
+        CURRENT,
+      ]);
     } finally {
       context.db.close();
     }
   });
 });
 
-/** 前の持ち主の投稿者名を `formerHandle` にして、2 つの監視対象を 1 回ずつ取得する。 */
+/**
+ * 前の持ち主の投稿者名を `formerHandle` にして、2 つの監視対象を 1 回ずつ取得する。
+ * null なら投稿者名の無い応答にして、取得の間に別の処理が新しい名前を保存した状態にする。
+ */
 async function pollBoth(
-  formerHandle: string,
+  formerHandle: string | null,
   onDelivery: (handle: string) => void = () => undefined,
 ): Promise<{ context: TestContext; polled: string[] }> {
   const context = createTestContext();
@@ -314,6 +329,9 @@ async function pollBoth(
     client: {
       async fetchUserTweetsAndReplies({ userId }) {
         polled.push(userId);
+        if (formerHandle === null && userId === "1") {
+          context.targets.updateNames(1, { ...FORMER, handle: "renamed" });
+        }
         if (new Set(polled).size === 2 || polled.length > 4) controller.abort();
         return timelineResult({
           posts: [
@@ -322,7 +340,7 @@ async function pollBoth(
               postId: userId,
               authorUserId: userId,
               authorHandle: userId === "1" ? formerHandle : "shared",
-              authorDisplayName: userId === "1" ? "前の持ち主" : "今の持ち主",
+              authorDisplayName: userId === "1" ? "新しい表示名" : "今の持ち主",
             }),
           ],
         });

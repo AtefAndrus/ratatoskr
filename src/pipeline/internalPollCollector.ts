@@ -313,9 +313,11 @@ export class InternalPollCollector {
    * まだ設定していない受信アカウントが、前のユーザー名で X を引いて設定できなくなる。
    * リポストの通知は URI が元投稿を指し、監視対象を決められるのはタイトルの表示名だけであるため。
    */
-  private refreshNames(target: TargetRecord, posts: readonly InternalTimelinePost[]): void {
-    const own = posts.find((post) => post.authorUserId === target.userId);
-    if (own === undefined) return;
+  private refreshNames(polled: TargetRecord, posts: readonly InternalTimelinePost[]): void {
+    const own = posts.find((post) => post.authorUserId === polled.userId);
+    // 応答に無い名前は、取得を始めたときの行ではなく今の行の値で補う。取得の間に /watch add が更新しうるため。
+    const target = this.deps.targets.getById(polled.id);
+    if (own === undefined || target === null) return;
     const names = {
       handle: own.authorHandle?.toLowerCase() ?? target.handle,
       displayName: own.authorDisplayName?.trim() || target.displayName,
