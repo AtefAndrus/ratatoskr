@@ -51,6 +51,7 @@ function issueSubscriptions() {
 /**
  * 監督を動かし、`listens` の順に AutoPush の受信を終わらせる。
  * 尽きた後の受信が始まるか、X への登録が失敗したら、停止を指示する。
+ * どちらも起きない壊れ方で差し替えを残すと別のテストまで落ちるので、時間が過ぎたときも停止する。
  */
 async function supervise(
   context: TestContext,
@@ -92,6 +93,7 @@ async function supervise(
       if (outcome !== "ok") controller.abort();
     },
   );
+  const deadline = setTimeout(() => controller.abort(), 1000);
   try {
     await supervisor.run(controller.signal);
     return {
@@ -101,6 +103,7 @@ async function supervise(
       requestsStopped: requestSignals.map((signal) => signal?.aborted ?? false),
     };
   } finally {
+    clearTimeout(deadline);
     recordOutcome.mockRestore();
     for (const spy of spies) spy.mockRestore();
   }
@@ -357,19 +360,24 @@ describe("ReceiverSupervisor が用意する購読", () => {
   });
 
   test("起動時と取り直しのどちらでも、X が登録を拒否したら認証の失敗に数える", async () => {
-    for (const registeredAt of [null, "2026-01-01T00:00:00.000Z"]) {
+    const cases = [
+      { registeredAt: null, listens: [], uaids: [] },
+      {
+        registeredAt: "2026-01-01T00:00:00.000Z",
+        listens: [new autopush.AutopushUaidChangedError("other")],
+        uaids: ["uaid"],
+      },
+    ];
+    for (const { registeredAt, listens, uaids } of cases) {
       const context = createTestContext();
       try {
         const id = addSubscribedReceiver(context);
         if (registeredAt !== null) context.receivers.markPushRegistered(id, registeredAt);
 
-        const { outcomes } = await supervise(
-          context,
-          [new autopush.AutopushUaidChangedError("other")],
-          403,
-        );
-
-        expect(outcomes).toEqual(["failed"]);
+        expect(await supervise(context, listens, 403)).toMatchObject({
+          uaids,
+          outcomes: ["failed"],
+        });
       } finally {
         context.db.close();
       }

@@ -191,8 +191,8 @@ describe("watch コマンドの応答", () => {
 
   test("list は本人だけに見せ、2 通目からは並び順に追送する", async () => {
     await withHandler(async ({ context, execute }) => {
-      // 登録した順と一覧の順を変えるため、名前の順の逆に登録する
-      const handles = Array.from({ length: 60 }, (_, index) => `account_${100 + index}`);
+      // 登録した順とも数値の順とも違う並びにするため、桁数の違う名前を逆の順に登録する
+      const handles = Array.from({ length: 60 }, (_, index) => `account_${index + 1}`).toSorted();
       for (const handle of handles.toReversed()) {
         const targetId = addTarget(context, { handle });
         context.routes.add({ targetId, guildId: "g1", channelId: "c1" });
@@ -474,21 +474,29 @@ describe("watch コマンドの例外", () => {
   });
 
   test("公開の応答を確保できなかった add は、登録を始めずに本人だけに知らせる", async () => {
-    await withHandler(async ({ context, execute }) => {
-      addReceiver(context);
+    let configured = 0;
+    await withHandler(
+      async ({ context, execute }) => {
+        addReceiver(context);
 
-      expect(
-        await execute({
-          subcommand: "add",
-          strings: { account: "example" },
-          failures: { deferReply: 1 },
-        }),
-      ).toEqual([
-        ["deferReply"],
-        ["reply", ephemeralError("コマンドの実行中にエラーが発生しました: deferReply failed 1")],
-      ]);
-      expect(context.routes.listByGuild("g1")).toEqual([]);
-    });
+        expect(
+          await execute({
+            subcommand: "add",
+            strings: { account: "example" },
+            failures: { deferReply: 1 },
+          }),
+        ).toEqual([
+          ["deferReply"],
+          ["reply", ephemeralError("コマンドの実行中にエラーが発生しました: deferReply failed 1")],
+        ]);
+        expect(context.routes.listByGuild("g1")).toEqual([]);
+      },
+      async () => {
+        configured += 1;
+        throw new Error("X 側の設定を始めた");
+      },
+    );
+    expect(configured).toBe(0);
   });
 
   test("account が欠けた実行は、公開の応答を確保する前に例外として知らせる", async () => {
