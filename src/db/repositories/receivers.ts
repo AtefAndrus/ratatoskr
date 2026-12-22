@@ -15,6 +15,13 @@ export interface ReceiverRecord {
   updatedAt: string;
 }
 
+/** CLI で受け取る認証情報。bearerToken を省くと既定の値を使う。 */
+export interface ReceiverCredentialsInput {
+  authToken: string;
+  csrfToken: string;
+  bearerToken?: string;
+}
+
 /** 秘密情報を含まない一覧表示用の形。 */
 export interface ReceiverSummary {
   id: number;
@@ -54,20 +61,21 @@ const SELECT_RECEIVER = `
   FROM receivers
 `;
 
+function normalizeCredentials(credentials: ReceiverCredentialsInput) {
+  const authToken = credentials.authToken.trim();
+  const csrfToken = credentials.csrfToken.trim();
+  if (!authToken || !csrfToken) throw new Error("auth_token と ct0 は空にできません");
+  return { authToken, csrfToken, bearerToken: credentials.bearerToken?.trim() || null };
+}
+
 export class ReceiverRepository {
   constructor(
     private readonly db: Database,
     private readonly defaultBearerToken: string,
   ) {}
 
-  add(
-    label: string,
-    credentials: { authToken: string; csrfToken: string; bearerToken?: string },
-  ): ReceiverRecord {
+  add(label: string, credentials: ReceiverCredentialsInput): ReceiverRecord {
     const normalized = normalizeLabel(label);
-    if (!credentials.authToken.trim() || !credentials.csrfToken.trim()) {
-      throw new Error("auth_token と ct0 は空にできません");
-    }
     const row = this.db
       .query(
         `INSERT INTO receivers (label, auth_token, csrf_token, bearer_token)
@@ -76,17 +84,12 @@ export class ReceiverRepository {
       )
       .get({
         label: normalized,
-        authToken: credentials.authToken.trim(),
-        csrfToken: credentials.csrfToken.trim(),
-        bearerToken: credentials.bearerToken?.trim() || null,
+        ...normalizeCredentials(credentials),
       }) as { id: number };
     return this.getById(row.id)!;
   }
 
-  updateCredentials(
-    label: string,
-    credentials: { authToken: string; csrfToken: string; bearerToken?: string },
-  ): boolean {
+  updateCredentials(label: string, credentials: ReceiverCredentialsInput): boolean {
     const result = this.db
       .query(
         `UPDATE receivers
@@ -96,9 +99,7 @@ export class ReceiverRepository {
       )
       .run({
         label: normalizeLabel(label),
-        authToken: credentials.authToken.trim(),
-        csrfToken: credentials.csrfToken.trim(),
-        bearerToken: credentials.bearerToken?.trim() || null,
+        ...normalizeCredentials(credentials),
       });
     return result.changes > 0;
   }

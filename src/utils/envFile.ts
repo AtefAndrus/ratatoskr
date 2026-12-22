@@ -19,7 +19,7 @@ export async function upsertEnvValue(filePath: string, name: string, value: stri
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
   }
-  const line = `${name}=${quoteIfNeeded(value)}`;
+  const line = `${name}=${formatValue(value)}`;
   const index = lines.findIndex((existing) => existing.trimStart().startsWith(`${name}=`));
   if (index >= 0) {
     lines[index] = line;
@@ -45,6 +45,16 @@ export async function upsertEnvValue(filePath: string, name: string, value: stri
   }
 }
 
-function quoteIfNeeded(value: string): string {
-  return /[\s#"']/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value;
+/**
+ * Bun の自動読み込みと loadEnvFile のどちらで読んでも、元の値に戻る書き方にする。
+ * エスケープを使わないのは、loadEnvFile が戻さず、Bun も引用符のエスケープを戻さないため。
+ * $ は Bun が変数として展開し、\ は引用符の中で Bun だけが解釈するので、受け付けない。
+ */
+function formatValue(value: string): string {
+  if (/[$\\]/.test(value) || (value.includes('"') && value.includes("'"))) {
+    throw new Error("値に $ と \\ は含められません。\" と ' を両方とも含めることもできません");
+  }
+  if (!/[\s#"'`]/.test(value)) return value;
+  const quote = value.includes('"') ? "'" : '"';
+  return `${quote}${value}${quote}`;
 }
