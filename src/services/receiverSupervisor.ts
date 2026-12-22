@@ -139,22 +139,22 @@ export class ReceiverSupervisor {
     const result = await configureTargetNotifications(
       receiver.credentials,
       handle,
+      (exchange) => {
+        this.deps.exchanges.record({
+          source: "x_target_notifications",
+          receiverId: receiver.id,
+          occurredAt: exchange.occurredAt,
+          method: exchange.method,
+          url: exchange.url,
+          requestSummaryJson: JSON.stringify({ receiver: receiver.label, handle }),
+          responseStatus: exchange.status,
+          responseText: exchange.responseText,
+          error: exchange.error,
+        });
+      },
       undefined,
       signal,
     );
-    for (const exchange of result.exchanges) {
-      this.deps.exchanges.record({
-        source: "x_target_notifications",
-        receiverId: receiver.id,
-        occurredAt: exchange.occurredAt,
-        method: exchange.method,
-        url: exchange.url,
-        requestSummaryJson: JSON.stringify({ receiver: receiver.label, handle }),
-        responseStatus: exchange.status,
-        responseText: exchange.responseText,
-        error: null,
-      });
-    }
     return result.after;
   }
 
