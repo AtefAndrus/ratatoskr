@@ -69,9 +69,9 @@ bun test             # bun:test
 - squash マージでは PR タイトルがコミット件名になり、接頭辞が無いと CHANGELOG の分類が「Changed」の受け皿に落ちる。
 - Renovate が生成した PR は上の規約の例外であり、タイトル、本文、ブランチを直接変更しない。
 - 表示や生成内容を変える場合は `renovate.json5` を変更する。
-- major 以外の Renovate PR は、必須チェック `ci` が通ると GitHub の auto-merge で squash マージされる (`renovate.json5` の `automerge` と、リポジトリ設定の Allow auto-merge による)。main へのマージではイメージは公開されず、デプロイ先に入るのは次のリリースのイメージである。
+- minor、patch、digest の更新と digest の固定だけの Renovate PR は、GitHub Actions の digest だけの更新や固定と、脆弱性アラートから作られたものを除き、必須チェック `ci` が通ると GitHub の auto-merge で squash マージされる (`renovate.json5` の `automerge` と、リポジトリ設定の Allow auto-merge による)。main へのマージではイメージは公開されず、デプロイ先に入るのは次のリリースのイメージである。
 - `separateMajorMinor: false` のグループ (`bun toolchain`、`oxc toolchain`、`zizmor`) だけは GitHub の auto-merge を使わず、`ci` が通った後の、予定の時間 (`renovate.json5` の `schedule`) の中の Renovate の実行で Renovate 自身がマージする。Renovate は一度有効にした GitHub の auto-merge を解除しないため、使うと後から major が加わった PR もマージされる。
-- major 更新を含む Renovate PR は人がマージする。CI が落ちた Renovate PR は人が原因を調べ、自動マージの対象の PR は、`ci` が通れば上の 2 つの方法で自動マージされる。main 更新や競合では、次の予定の時間の Renovate の自動再生成を待つか、PR 本文のチェックボックスで再生成を頼む。人がマージする PR は、更新後の head で CI 成功を確認する。
+- major 更新を含む Renovate PR、GitHub Actions の digest だけの更新や固定、脆弱性アラートから作られた PR は人がマージする。CI が落ちた Renovate PR は人が原因を調べ、自動マージの対象の PR は、`ci` が通れば上の 2 つの方法で自動マージされる。main 更新や競合では、次の予定の時間の Renovate の自動再生成を待つか、PR 本文のチェックボックスで再生成を頼む。人がマージする PR は、更新後の head で CI 成功を確認する。
 - Release: `/release <version>` skill (`.agents/skills/release/SKILL.md`) で行う。GitHub Release の公開で GHCR (`ghcr.io/atefandrus/ratatoskr`) へイメージが公開される (流れは [docs/deployment.md](docs/deployment.md))。リリースノートは GitHub の自動生成に任せ、マイグレーション、環境変数、デプロイ先の手作業があるときだけ移行とデプロイ後の確認の節を前に付ける。
 - デプロイ先に固有の手順 (公開前の準備、公開後の切り替わりの確認、基盤の記録との照合) はこのリポジトリに置かない。運用者は checkout の直下の `.ops` (git とイメージのビルドの対象外) に置き、入口は `.ops/README.md` である。release skill と production-investigation skill は、`.ops/README.md` を読めたらそれに従い、読めなければ一般の手順に従って、報告に「デプロイ先の手順を読めなかった」と書く。
 - このリポジトリは公開である。Issue と PR のタイトル、本文、コメント、コミットの件名と本文、リリースノートなど、公開の場所に書く文に、運用者の環境の名前と構成 (クラスタ、namespace、非公開のリポジトリ、ネットワーク、ホスト) と、運用中の実測値 (件数、割合、容量、時間) を書かない。設計の理由は値を出さずに書く。調査の報告をチャットに返すのは対象外で、公開の場所へ写すときにこの規則に従う。過去のコミットの件名から作る CHANGELOG の行と git の履歴は書き換えない。
