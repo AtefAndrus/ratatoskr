@@ -48,7 +48,7 @@ describe("通知を起こした監視対象の決定", () => {
     for (const [tagPostId, authorHandle, expected] of [
       ["10", "charlie", "post"],
       [null, "charlie", "post"],
-      [null, null, "post"],
+      ["10", null, "post"],
       ["20", "someone", "repost"],
       ["20", "charlie", "repost"],
     ] as const) {
@@ -118,6 +118,8 @@ describe("通知を起こした監視対象の決定", () => {
     expect((await resolve(mismatched, { "10": "1" })).source).toEqual(["alpha", "post"]);
     expect((await resolve(mismatched, { "10": "99" })).source).toEqual(["charlie", "repost"]);
     expect((await resolve(mismatched)).source).toBeNull();
+    const withoutHandle = { tagPostId: null, authorHandle: null, notificationTitle: "単独" };
+    expect((await resolve(withoutHandle, { "10": "1" })).source).toEqual(["alpha", "post"]);
     for (const notificationTitle of ["同名", null]) {
       const undecided = { tagPostId: null, authorHandle: "alpha", notificationTitle };
       expect((await resolve(undecided, { "10": "1" })).source).toEqual(["alpha", "post"]);

@@ -31,7 +31,7 @@ DB 読み取り用の子プロセスが起動から終了と出力の読み取�
 いずれも本文は `{"error":"..."}` 形式である。
 `/admin/logs` は DB を読まないため、この同時実行制限の対象にならない。
 
-`source` の値は `x_push_registration`、`x_target_notifications`、`x_tweet_lookup` (Web Push で通常投稿と引用を区別するための投稿 1 件の取得)、`x_internal_api_document`、`x_transaction_pairs` である。
+`source` の値は `x_push_registration`、`x_target_notifications`、`x_tweet_lookup` (Web Push の通知の投稿者、種別、画像の有無を確認するための投稿 1 件の取得)、`x_internal_api_document`、`x_transaction_pairs` である。
 
 ### 一覧をさかのぼる
 

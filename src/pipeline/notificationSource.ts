@@ -31,7 +31,7 @@ export async function resolveNotificationSource(
   const titled = findSoleTarget(targets, notificationTitle);
   if (titled !== null) {
     if (isRepost) return { target: titled, isRepost };
-    if (authorHandle === null || authorHandle === titled.handle) {
+    if (authorHandle === titled.handle || (authorHandle === null && tagPostId !== null)) {
       return { target: titled, isRepost };
     }
   }

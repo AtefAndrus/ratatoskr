@@ -181,6 +181,39 @@ describe("追加取得の共有キャッシュ", () => {
       expect(await cache.get(addReceiver(context, "b"), client("100"), "100")).toMatchObject({
         authorUserId: "42",
       });
+      expect(context.exchanges.listRecent(10).map((entry) => entry.error)).toEqual([
+        null,
+        "引いた投稿と違う ID の投稿が返りました: 999",
+      ]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("ほかの受信アカウントの取得を待って失敗したら、自分で引き直す", async () => {
+    const context = createTestContext();
+    try {
+      const cache = new PostLookupCache(context.exchanges);
+      const calls: string[] = [];
+      const client = (name: string, succeeds: boolean) => ({
+        async fetchTweetResult(): Promise<InternalTweetLookupResult> {
+          calls.push(name);
+          return lookupResult(succeeds ? { types: ["original"], mediaTypes: [] } : null);
+        },
+      });
+
+      const results = await Promise.allSettled([
+        cache.get(addReceiver(context, "a"), client("a", false), "100"),
+        cache.get(addReceiver(context, "b"), client("b", true), "100"),
+        cache.get(addReceiver(context, "c"), client("c", true), "100"),
+      ]);
+
+      expect(results.map((result) => result.status)).toEqual([
+        "rejected",
+        "fulfilled",
+        "fulfilled",
+      ]);
+      expect(calls).toEqual(["a", "b"]);
     } finally {
       context.db.close();
     }

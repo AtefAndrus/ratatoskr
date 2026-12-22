@@ -25,8 +25,22 @@ export class PostLookupCache {
     this.cache = new SharedPromiseCache<PostLookup>(limit);
   }
 
-  get(receiverId: number, client: TweetLookupClient, postId: string): Promise<PostLookup> {
-    return this.cache.get(postId, () => this.fetch(receiverId, client, postId));
+  /**
+   * ほかの受信アカウントの取得を待って失敗したら、自分で引き直す。
+   * 認証切れのようにアカウントごとの失敗で、正常な受信アカウントの通知まで落とさないため。
+   */
+  async get(receiverId: number, client: TweetLookupClient, postId: string): Promise<PostLookup> {
+    for (;;) {
+      let fetched = false;
+      try {
+        return await this.cache.get(postId, () => {
+          fetched = true;
+          return this.fetch(receiverId, client, postId);
+        });
+      } catch (error) {
+        if (fetched) throw error;
+      }
+    }
   }
 
   /**
@@ -40,6 +54,11 @@ export class PostLookupCache {
     postId: string,
   ): Promise<PostLookup> {
     const result = await client.fetchTweetResult(postId);
+    const mismatch =
+      result.post === null || result.post.postId === postId
+        ? null
+        : `引いた投稿と違う ID の投稿が返りました: ${result.post.postId}`;
+    const error = result.error ?? result.parseError ?? mismatch;
     this.exchanges.record({
       source: "x_tweet_lookup",
       receiverId,
@@ -49,14 +68,11 @@ export class PostLookupCache {
       requestSummaryJson: JSON.stringify({ postId }),
       responseStatus: result.responseStatus,
       responseText: result.responseText,
-      error: result.error ?? result.parseError,
+      error,
     });
     metrics.increment("internal.tweet_lookups");
-    if (result.post === null) {
-      throw new Error(result.error ?? result.parseError ?? "投稿を取得できませんでした");
-    }
-    if (result.post.postId !== postId) {
-      throw new Error(`引いた投稿と違う ID の投稿が返りました: ${result.post.postId}`);
+    if (result.post === null || mismatch !== null) {
+      throw new Error(error ?? "投稿を取得できませんでした");
     }
     return postLookupFromPost(result.post);
   }
