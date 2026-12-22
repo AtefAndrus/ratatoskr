@@ -160,6 +160,9 @@ describe("X への要求の時間切れと停止", () => {
 
           // 時間切れを使い回したり先にまとめて作ったりすると、後の要求ほど短い時間で止まる。
           expect(timeoutsAtSend).toEqual(Array.from({ length: count }, (_, index) => index + 1));
+          expect(seen.map((request) => request.init.signal?.aborted)).toEqual(
+            Array.from({ length: count }, () => false),
+          );
           for (const [index, timeout] of timeouts.entries()) {
             timeout.abort();
             expect(seen.map((request) => request.init.signal?.aborted)).toEqual(

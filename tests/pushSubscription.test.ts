@@ -51,7 +51,8 @@ function issueSubscriptions() {
 /**
  * 監督を動かし、`listens` の順に AutoPush の受信を終わらせる。
  * 尽きた後の受信が始まるか、X への登録が失敗したら、停止を指示する。
- * どちらも起きない壊れ方で差し替えを残すと別のテストまで落ちるので、時間が過ぎたときも停止する。
+ * どちらも起きない壊れ方や、停止に応じない壊れ方で差し替えを残すと、別のテストまで落ちる。
+ * そのため、1 秒で停止を指示し、2 秒で待つのをやめる。
  */
 async function supervise(
   context: TestContext,
@@ -93,9 +94,13 @@ async function supervise(
       if (outcome !== "ok") controller.abort();
     },
   );
-  const deadline = setTimeout(() => controller.abort(), 1000);
+  const abandoned = Promise.withResolvers<never>();
+  const deadlines = [
+    setTimeout(() => controller.abort(), 1000),
+    setTimeout(() => abandoned.reject(new Error("監督が停止しない")), 2000),
+  ];
   try {
-    await supervisor.run(controller.signal);
+    await Promise.race([supervisor.run(controller.signal), abandoned.promise]);
     return {
       uaids,
       outcomes: recordOutcome.mock.calls.map(([outcome]) => outcome),
@@ -103,7 +108,7 @@ async function supervise(
       requestsStopped: requestSignals.map((signal) => signal?.aborted ?? false),
     };
   } finally {
-    clearTimeout(deadline);
+    for (const deadline of deadlines) clearTimeout(deadline);
     recordOutcome.mockRestore();
     for (const spy of spies) spy.mockRestore();
   }
@@ -359,7 +364,7 @@ describe("ReceiverSupervisor が用意する購読", () => {
     }
   });
 
-  test("起動時と取り直しのどちらでも、X が登録を拒否したら認証の失敗に数える", async () => {
+  test("起動時と取り直しのどちらでも、X が登録を拒んだ理由が認証のときだけ、認証の失敗に数える", async () => {
     const cases = [
       { registeredAt: null, listens: [], uaids: [] },
       {
@@ -368,15 +373,21 @@ describe("ReceiverSupervisor が用意する購読", () => {
         uaids: ["uaid"],
       },
     ];
-    for (const { registeredAt, listens, uaids } of cases) {
+    const responses = [
+      { status: 403, outcome: "failed" },
+      { status: 500, outcome: "unknown" },
+    ];
+    for (const [{ registeredAt, listens, uaids }, { status, outcome }] of cases.flatMap((item) =>
+      responses.map((response) => [item, response] as const),
+    )) {
       const context = createTestContext();
       try {
         const id = addSubscribedReceiver(context);
         if (registeredAt !== null) context.receivers.markPushRegistered(id, registeredAt);
 
-        expect(await supervise(context, listens, 403)).toMatchObject({
+        expect(await supervise(context, [...listens], status)).toMatchObject({
           uaids,
-          outcomes: ["failed"],
+          outcomes: [outcome],
         });
       } finally {
         context.db.close();

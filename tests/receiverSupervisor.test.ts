@@ -88,9 +88,11 @@ describe("監視対象の設定で X とやり取りした記録", () => {
       ["POST", "/i/api/1.1/friendships/update.json", "updated"],
       ["GET", expect.stringContaining("/UserByScreenName"), userResponse(true)],
     ]);
-    expect(
-      JSON.parse(new URL(exchanges[0]!.url).searchParams.get("variables") ?? "null"),
-    ).toMatchObject({ screen_name: "example" });
+    for (const lookup of [exchanges[0]!, exchanges[3]!]) {
+      expect(JSON.parse(new URL(lookup.url).searchParams.get("variables") ?? "null")).toMatchObject(
+        { screen_name: "example" },
+      );
+    }
     for (const exchange of exchanges) {
       expect(exchange).toMatchObject({
         receiverId: 1,
