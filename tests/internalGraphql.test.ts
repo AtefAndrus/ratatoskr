@@ -5,12 +5,9 @@ import {
   parseTransactionPairs,
   recoverTransactionVerification,
 } from "../src/x/clientTransactionId";
-import {
-  classifyTweetResult,
-  extractTimelinePage,
-  InternalGraphqlConfigurationProvider,
-  XInternalGraphqlClient,
-} from "../src/x/internalGraphql";
+import { XInternalGraphqlClient } from "../src/x/internalGraphql";
+import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
+import { classifyTweetResult, extractTimelinePage } from "../src/x/internalPosts";
 
 describe("X 内部 GraphQL", () => {
   test("timeline 直下の通常投稿・返信・引用・リポストを抽出する", () => {
@@ -104,6 +101,18 @@ describe("X 内部 GraphQL", () => {
       "旧",
     );
     expect(classifyTweetResult(tweetByUser({}))?.authorDisplayName).toBeNull();
+  });
+
+  test("投稿者のハンドルは core.screen_name を優先し、無ければ legacy.screen_name を読む", () => {
+    expect(
+      classifyTweetResult(
+        tweetByUser({ core: { screen_name: "New" }, legacy: { screen_name: "Old" } }),
+      )?.authorHandle,
+    ).toBe("new");
+    expect(classifyTweetResult(tweetByUser({ legacy: { screen_name: "Old" } }))?.authorHandle).toBe(
+      "old",
+    );
+    expect(classifyTweetResult(tweetByUser({}))?.authorHandle).toBeNull();
   });
 
   test("Bottomカーソルを抽出し、固定投稿を重なり判定と投稿枠から外す", () => {

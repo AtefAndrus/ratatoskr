@@ -14,7 +14,7 @@ import { errorText } from "../utils/errorText";
 import { metrics } from "../utils/metrics";
 import { decryptAes128Gcm, decryptAesGcm } from "../webpush/decrypt";
 import type { WebPushKeys } from "../webpush/keys";
-import type { InternalPostType } from "../x/internalGraphql";
+import type { InternalPostType } from "../x/internalPosts";
 import { createdAtFromPostId } from "../x/snowflake";
 
 export interface WebPushPipelineDependencies {

@@ -14,11 +14,8 @@ import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
 import { AdaptivePollScheduler, type PollCompletion } from "../x/adaptivePollScheduler";
-import type {
-  InternalTimelineFetchResult,
-  InternalTimelinePost,
-  XInternalGraphqlClient,
-} from "../x/internalGraphql";
+import type { InternalTimelineFetchResult, XInternalGraphqlClient } from "../x/internalGraphql";
+import type { InternalTimelinePost } from "../x/internalPosts";
 import { xSnowflakeTimestampMs } from "../x/snowflake";
 
 const IDLE_WAIT_MS = 30_000;

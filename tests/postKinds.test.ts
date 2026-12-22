@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { kindsFromTypesJson } from "../src/postKinds";
 import { DeliveryService } from "../src/services/deliveryService";
 import { WatchService } from "../src/services/watchService";
-import { extractTweetResult } from "../src/x/internalGraphql";
+import { extractTweetResult } from "../src/x/internalPosts";
 import {
   addReceiver,
   addTarget,
