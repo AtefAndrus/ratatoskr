@@ -44,7 +44,7 @@ describe("WatchService", () => {
     const context = createTestContext();
     try {
       addReceiver(context, "a");
-      addReceiver(context, "b");
+      const receiverB = addReceiver(context, "b");
       const supervisor = createSupervisor();
       const service = new WatchService(
         context.receivers,
@@ -67,9 +67,7 @@ describe("WatchService", () => {
       });
       expect(supervisor.calls).toEqual(["a:example"]);
       expect(supervisor.reconciles()).toBe(1);
-      expect(
-        context.targets.listUnconfiguredForReceiver(context.receivers.getByLabel("b")!.id),
-      ).toHaveLength(1);
+      expect(context.targets.listUnconfiguredForReceiver(receiverB)).toHaveLength(1);
 
       const second = await service.add({ handle: "example", guildId: "g1", channelId: "c1" });
       expect(second.created).toBe(false);

@@ -7,7 +7,6 @@ import {
 } from "../src/x/clientTransactionId";
 import {
   classifyTweetResult,
-  extractTimelinePosts,
   extractTimelinePage,
   InternalGraphqlConfigurationProvider,
   XInternalGraphqlClient,
@@ -70,7 +69,7 @@ describe("X 内部 GraphQL", () => {
       },
     };
 
-    const posts = extractTimelinePosts(payload);
+    const posts = extractTimelinePage(payload).posts;
 
     expect(
       posts.map((post) => ({

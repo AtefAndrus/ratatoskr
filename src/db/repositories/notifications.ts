@@ -130,11 +130,4 @@ export class NotificationRepository {
       )
       .all({ postId }) as ParsedNotificationView[];
   }
-
-  countSince(receivedSince: string): number {
-    const row = this.db
-      .query("SELECT count(*) AS count FROM autopush_frames WHERE received_at >= $receivedSince")
-      .get({ receivedSince }) as { count: number };
-    return row.count;
-  }
 }

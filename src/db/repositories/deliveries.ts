@@ -87,10 +87,6 @@ export interface DeliveryAttemptView {
 export class DeliveryRepository {
   constructor(private readonly db: Database) {}
 
-  enqueue(input: NewQueuedDelivery): boolean {
-    return this.db.transaction(() => this.enqueueWithinTransaction(input) !== null)();
-  }
-
   enqueueBatch(
     inputs: readonly NewQueuedDelivery[],
     afterEnqueue: (queueIds: ReadonlyArray<number | null>) => void,
@@ -160,18 +156,17 @@ export class DeliveryRepository {
       .run({ recoveredAt }).changes;
   }
 
-  listReadyIds(includeFailed = true): number[] {
+  listReadyIds(): number[] {
     return (
       this.db
         .query(
           `SELECT queue.id
            FROM delivery_queue AS queue
            JOIN routes ON routes.id = queue.route_id
-           WHERE (queue.state = 'pending' OR ($includeFailed = 1 AND queue.state = 'failed'))
-             AND routes.enabled = 1
+           WHERE queue.state IN ('pending', 'failed') AND routes.enabled = 1
            ORDER BY queue.post_created_at, queue.id`,
         )
-        .all({ includeFailed: includeFailed ? 1 : 0 }) as Array<{ id: number }>
+        .all() as Array<{ id: number }>
     ).map((row) => row.id);
   }
 

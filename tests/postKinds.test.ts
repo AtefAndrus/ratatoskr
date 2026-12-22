@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { describeKinds, kindsFromTypesJson } from "../src/postKinds";
+import { kindsFromTypesJson } from "../src/postKinds";
 import { DeliveryService } from "../src/services/deliveryService";
 import { WatchService } from "../src/services/watchService";
 import { extractTweetResult } from "../src/x/internalGraphql";
@@ -48,11 +48,6 @@ describe("投稿種別のフィルタ", () => {
         reposts: false,
         replies: false,
       });
-      expect(describeKinds(third.route.kinds)).toBe("除外: リポスト, 返信");
-      expect(describeKinds(first.route.kinds)).toBe("除外: 返信");
-      expect(describeKinds({ posts: true, quotes: true, reposts: true, replies: true })).toBe(
-        "すべて",
-      );
     } finally {
       context.db.close();
     }
