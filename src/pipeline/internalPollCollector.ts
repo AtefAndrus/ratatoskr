@@ -313,23 +313,35 @@ export class InternalPollCollector {
    * まだ設定していない受信アカウントが、前のユーザー名で X を引いて設定できなくなる。
    * リポストの通知は URI が元投稿を指し、監視対象を決められるのはタイトルの表示名だけであるため。
    */
-  private refreshNames(polled: TargetRecord, posts: readonly InternalTimelinePost[]): void {
-    const own = posts.find((post) => post.authorUserId === polled.userId);
-    // 応答に無い名前は、取得を始めたときの行ではなく今の行の値で補う。取得の間に /watch add が更新しうるため。
-    const target = this.deps.targets.getById(polled.id);
-    if (own === undefined || target === null) return;
+  private refreshNames(target: TargetRecord, posts: readonly InternalTimelinePost[]): void {
+    const own = posts.find((post) => post.authorUserId === target.userId);
+    if (own === undefined) return;
     const names = {
       handle: own.authorHandle?.toLowerCase() ?? target.handle,
       displayName: own.authorDisplayName?.trim() || target.displayName,
     };
-    if (names.handle === target.handle && names.displayName === target.displayName) return;
-    this.deps.targets.updateNames(target.id, names);
+    if (hasSameNames(names, target)) return;
+    try {
+      // 取得の間に /watch add などが名前を更新していれば、応答の方が古いかもしれないので、次の取得に任せる。
+      const current = this.deps.targets.getById(target.id);
+      if (current === null || !hasSameNames(current, target)) return;
+      this.deps.targets.updateNames(target.id, names);
+    } catch (error) {
+      logger.warn("Target names could not be updated", { targetId: target.id, names, error });
+      return;
+    }
     logger.info("Target names updated", {
       targetId: target.id,
       from: { handle: target.handle, displayName: target.displayName },
       to: names,
     });
   }
+}
+
+type TargetNames = Pick<TargetRecord, "handle" | "displayName">;
+
+function hasSameNames(left: TargetNames, right: TargetNames): boolean {
+  return left.handle === right.handle && left.displayName === right.displayName;
 }
 
 export async function deliverNewInternalPosts(input: {

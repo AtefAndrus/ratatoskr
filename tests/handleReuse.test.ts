@@ -207,8 +207,9 @@ describe("X 側の設定でのユーザー ID の照合", () => {
   test("期待したユーザー ID と違えば、フォローも通知も変えない", async () => {
     const { outcome, methods } = await configure([userResponse(false)], "1");
 
+    expect(outcome).toBeInstanceOf(TargetUserMismatchError);
     expect(outcome).toEqual(
-      new TargetUserMismatchError(
+      new Error(
         "@example は、別の X アカウントが使っています。監視対象のアカウント名が変わった可能性があります。",
       ),
     );
@@ -281,18 +282,32 @@ describe("同じユーザー名の監視対象の定期の取得", () => {
     expect(polled.toSorted()).toEqual(["1", "2"]);
   });
 
-  test("応答にユーザー名が無ければ、取得の間に保存された名前を戻さない", async () => {
-    const { context } = await pollBoth(null);
+  test("取得の間に保存された名前を、応答の古い名前で戻さない", async () => {
+    const { context } = await pollBoth("shared", {
+      onFetch: (targets) => targets.updateNames(1, { ...FORMER, handle: "renamed" }),
+    });
     try {
-      expect(context.targets.getByUserId("1")?.handle).toBe("renamed");
+      expect(context.targets.getByUserId("1")).toMatchObject({ ...FORMER, handle: "renamed" });
     } finally {
       context.db.close();
     }
   });
 
+  test("応答のユーザー名が不正で保存できなくても、送信を止めない", async () => {
+    const handlesAtDelivery: string[] = [];
+    const { context } = await pollBoth("", {
+      onDelivery: (handle) => handlesAtDelivery.push(handle),
+    });
+    context.db.close();
+
+    expect(handlesAtDelivery).toEqual(["shared", "shared"]);
+  });
+
   test("Discord への送信を待つ前に、応答にある本人の投稿からユーザー名を更新する", async () => {
     const handlesAtDelivery: string[] = [];
-    const { context } = await pollBoth("Renamed", (target) => handlesAtDelivery.push(target));
+    const { context } = await pollBoth("Renamed", {
+      onDelivery: (handle) => handlesAtDelivery.push(handle),
+    });
     try {
       expect(handlesAtDelivery.toSorted()).toEqual(["renamed", "shared"]);
       expect(context.targets.listAll()).toMatchObject([
@@ -307,11 +322,13 @@ describe("同じユーザー名の監視対象の定期の取得", () => {
 
 /**
  * 前の持ち主の投稿者名を `formerHandle` にして、2 つの監視対象を 1 回ずつ取得する。
- * null なら投稿者名の無い応答にして、取得の間に別の処理が新しい名前を保存した状態にする。
  */
 async function pollBoth(
-  formerHandle: string | null,
-  onDelivery: (handle: string) => void = () => undefined,
+  formerHandle: string,
+  hooks: {
+    onFetch?: (targets: TestContext["targets"]) => void;
+    onDelivery?: (handle: string) => void;
+  } = {},
 ): Promise<{ context: TestContext; polled: string[] }> {
   const context = createTestContext();
   const receiverId = addReceiver(context);
@@ -320,7 +337,7 @@ async function pollBoth(
   const polled: string[] = [];
   const delivery = new DeliveryService(context.routes, context.deliveries, createRecordingSender());
   spyOn(delivery, "deliverBatch").mockImplementation(async ([post]) => {
-    onDelivery(context.targets.getById(post!.targetId)!.handle);
+    hooks.onDelivery?.(context.targets.getById(post!.targetId)!.handle);
     return { sent: 0, failed: 0, skipped: 0, filtered: 0 };
   });
   const collector = new InternalPollCollector({
@@ -329,9 +346,7 @@ async function pollBoth(
     client: {
       async fetchUserTweetsAndReplies({ userId }) {
         polled.push(userId);
-        if (formerHandle === null && userId === "1") {
-          context.targets.updateNames(1, { ...FORMER, handle: "renamed" });
-        }
+        if (userId === "1") hooks.onFetch?.(context.targets);
         if (new Set(polled).size === 2 || polled.length > 4) controller.abort();
         return timelineResult({
           posts: [
