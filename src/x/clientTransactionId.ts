@@ -1,3 +1,5 @@
+import { isObject } from "../utils/isObject";
+
 export interface TransactionPair {
   verification: string;
   animationKey: string;
@@ -68,8 +70,4 @@ export function parseTransactionPairs(value: unknown): TransactionPair[] {
   const usable = pairs.filter((pair) => Buffer.from(pair.verification, "base64").length > 0);
   if (usable.length === 0) throw new Error("使える transaction pair がありません");
   return usable;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }

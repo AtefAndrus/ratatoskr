@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { DeliveryService, xSnowflakeTimestampMs } from "../src/services/deliveryService";
+import { DeliveryService } from "../src/services/deliveryService";
 import { metrics } from "../src/utils/metrics";
+import { xSnowflakeTimestampMs } from "../src/x/snowflake";
 import { addTarget, createRecordingSender, createTestContext } from "./helpers/database";
 
 describe("DeliveryService", () => {

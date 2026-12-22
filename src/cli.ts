@@ -5,6 +5,7 @@ import { RouteRepository } from "./db/repositories/routes";
 import { TargetRepository } from "./db/repositories/targets";
 import { runAdminCommand } from "./http/adminClient";
 import { upsertEnvValue } from "./utils/envFile";
+import { errorText } from "./utils/errorText";
 import { readHiddenLine } from "./utils/hiddenInput";
 import { X_WEB_BEARER_TOKEN } from "./x/credentials";
 
@@ -29,7 +30,7 @@ const databasePath = process.env.DATABASE_PATH?.trim() || "data/ratatoskr.db";
 try {
   await main(command, args);
 } catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
+  console.error(errorText(error));
   process.exitCode = 1;
 }
 

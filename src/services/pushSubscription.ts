@@ -1,6 +1,7 @@
 import { registerAutopush } from "../autopush/client";
 import type { ExchangeRepository } from "../db/repositories/exchanges";
 import type { ReceiverRecord, ReceiverRepository } from "../db/repositories/receivers";
+import { errorText } from "../utils/errorText";
 import { logger } from "../utils/logger";
 import { generateWebPushKeys } from "../webpush/keys";
 import {
@@ -75,10 +76,7 @@ async function registerWithX(
     recordExchange(result, null);
     deps.receivers.markPushRegistered(receiver.id, result.requestedAt);
   } catch (error) {
-    recordExchange(
-      error instanceof XPushRegistrationError ? error.result : null,
-      error instanceof Error ? error.message : String(error),
-    );
+    recordExchange(error instanceof XPushRegistrationError ? error.result : null, errorText(error));
     throw error;
   }
 }
