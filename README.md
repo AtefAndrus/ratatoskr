@@ -48,7 +48,7 @@ X 公式 API は使わず、受信用に用意した X アカウントへ届く�
 /watch add account:https://x.com/example channel:#x-feed replies:False
 ```
 
-Bot は、登録した内容をチャンネルに返す。
+Bot は、登録した内容を、コマンドを実行したチャンネルに返す。
 
 > **監視対象を追加しました**
 >

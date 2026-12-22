@@ -26,7 +26,9 @@ Embed Links が無いと、送った投稿 URL のプレビューが展開され
 Read Message History は、送信後の埋め込みを確認して表示されなかった場合に修復するために要る。
 Default Install Settings はこれから招待するサーバーにだけ効くので、導入済みのサーバーでは Bot のロールに Read Message History を付けるか、招待し直す。
 付いていないチャンネルでは修復を行わない。
-Send Messages in Threads は、`/watch add` でスレッドを投稿先に選べるようにするために要る。
+Send Messages in Threads は、投稿先に選んだスレッドへ送るために要る。
+`/watch add` はこの権限を確認しないので、付いていなくても登録はできるが、投稿は届かない。
+非公開のスレッドを投稿先にするときは、Bot をそのスレッドに参加させる。
 
 ### サーバーへの招待
 
