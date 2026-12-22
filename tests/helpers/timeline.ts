@@ -17,7 +17,10 @@ export function timelinePost(fields: Partial<InternalTimelinePost> = {}): Intern
   };
 }
 
-/** 投稿を含まない、成功した取得の結果。確認したい項目だけを渡して上書きする。 */
+/**
+ * 投稿を含まない、成功した取得の結果。確認したい項目だけを渡して上書きする。
+ * `posts` を渡しても投稿枠は増えない。補完を試すときは `regularPostIds` と `unpinnedPostIds` も渡す。
+ */
 export function timelineResult(
   fields: Partial<InternalTimelineFetchResult> = {},
 ): InternalTimelineFetchResult {

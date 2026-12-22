@@ -905,7 +905,7 @@ describe("内部 GraphQL 経路のメディア判定", () => {
             unpinnedPostIds: ["500", "501"],
             posts: [
               timelinePost({ postId: "500", mediaTypes: ["photo"] }),
-              timelinePost({ postId: "501" }),
+              timelinePost({ postId: "501", mediaTypes: [] }),
             ],
           });
         },

@@ -161,6 +161,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
             variables: { userId: input.userId },
             regularPostIds: ["500"],
             unpinnedPostIds: ["500"],
+            rateLimitRemaining: 49,
             posts: [timelinePost({ postId: "500", types: ["reply"], referencedPostIds: ["1"] })],
           });
         },
@@ -215,7 +216,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
                 authorHandle: "someone",
                 authorDisplayName: "他人",
               }),
-              timelinePost({ postId: "601", authorDisplayName: "新名" }),
+              timelinePost({ postId: "601", authorUserId: "42", authorDisplayName: "新名" }),
             ],
           });
         },

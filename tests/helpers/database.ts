@@ -96,7 +96,10 @@ export function postIdAt(createdAt: string): string {
   return String(BigInt(Date.parse(createdAt) - 1_288_834_974_657) << 22n);
 }
 
-/** 実際に発行された SQL を集める。条件の書き方を変えた変更にも、そのまま実行計画の確認をかけられる。 */
+/**
+ * `run` の中で `db.query` に同期で渡された SQL を集める。
+ * 条件の書き方を変えた変更にも、そのまま実行計画の確認をかけられる。
+ */
 export function recordSql(db: Database, run: () => void): string[] {
   const issued: string[] = [];
   const query = db.query.bind(db);
