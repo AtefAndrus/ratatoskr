@@ -23,7 +23,7 @@ describe("configureTargetNotifications", () => {
       return jsonResponse({ ok: true });
     }) as typeof fetch;
 
-    const result = await configureTargetNotifications(credentials, "example", mockFetch);
+    const result = await configureTargetNotifications(credentials, "example", () => {}, mockFetch);
 
     expect(result.before).toEqual({
       userId: "42",
@@ -49,7 +49,7 @@ describe("configureTargetNotifications", () => {
       return jsonResponse(userResponse(true));
     }) as typeof fetch;
 
-    await configureTargetNotifications(credentials, "example", mockFetch);
+    await configureTargetNotifications(credentials, "example", () => {}, mockFetch);
 
     expect(requests).toHaveLength(2);
     expect(requests.every((url) => url.includes("UserByScreenName"))).toBe(true);

@@ -85,7 +85,7 @@ describe("X への要求ヘッダー", () => {
   test("監視対象の設定は、本文のある要求にだけ Content-Type を加える", async () => {
     const seen: SeenRequest[] = [];
 
-    await configureTargetNotifications(credentials, "example", recordingFetch(seen));
+    await configureTargetNotifications(credentials, "example", () => {}, recordingFetch(seen));
 
     const form = { ...SESSION_HEADERS, "content-type": "application/x-www-form-urlencoded" };
     expect(seen.map(headersOf)).toEqual([SESSION_HEADERS, form, form, SESSION_HEADERS]);
@@ -124,7 +124,7 @@ describe("X への要求の時間切れと停止", () => {
       count: 4,
       stoppable: true,
       send: (fetchImplementation, signal) =>
-        configureTargetNotifications(credentials, "example", fetchImplementation, signal),
+        configureTargetNotifications(credentials, "example", () => {}, fetchImplementation, signal),
     },
     {
       name: "Web Push の登録",

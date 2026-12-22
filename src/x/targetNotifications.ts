@@ -52,24 +52,32 @@ export interface XTargetExchange {
   occurredAt: string;
   method: "GET" | "POST";
   url: string;
-  status: number;
-  responseText: string;
+  status: number | null;
+  responseText: string | null;
+  error: string | null;
 }
+
+export type RecordXTargetExchange = (exchange: XTargetExchange) => void;
 
 export interface ConfigureTargetResult {
   before: TargetNotificationState;
   after: TargetNotificationState;
-  exchanges: XTargetExchange[];
 }
 
 export async function configureTargetNotifications(
   credentials: XSessionCredentials,
   handle: string,
+  recordExchange: RecordXTargetExchange,
   fetchImplementation: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<ConfigureTargetResult> {
-  const exchanges: XTargetExchange[] = [];
-  const before = await lookupTarget(credentials, handle, exchanges, fetchImplementation, signal);
+  const before = await lookupTarget(
+    credentials,
+    handle,
+    recordExchange,
+    fetchImplementation,
+    signal,
+  );
   if (!before.following) {
     await postForm(
       credentials,
@@ -78,7 +86,7 @@ export async function configureTargetNotifications(
         ...RELATIONSHIP_RESPONSE_FIELDS,
         user_id: before.userId,
       },
-      exchanges,
+      recordExchange,
       fetchImplementation,
       signal,
     );
@@ -93,22 +101,28 @@ export async function configureTargetNotifications(
         device: "true",
         retweets: "true",
       },
-      exchanges,
+      recordExchange,
       fetchImplementation,
       signal,
     );
   }
-  const after = await lookupTarget(credentials, handle, exchanges, fetchImplementation, signal);
+  const after = await lookupTarget(
+    credentials,
+    handle,
+    recordExchange,
+    fetchImplementation,
+    signal,
+  );
   if (!after.following || !after.notifications || !after.wantRetweets) {
     throw new Error(`Xの通知設定を確認できませんでした: @${after.handle}`);
   }
-  return { before, after, exchanges };
+  return { before, after };
 }
 
 async function lookupTarget(
   credentials: XSessionCredentials,
   handle: string,
-  exchanges: XTargetExchange[],
+  recordExchange: RecordXTargetExchange,
   fetchImplementation: typeof fetch,
   signal?: AbortSignal,
 ): Promise<TargetNotificationState> {
@@ -124,7 +138,7 @@ async function lookupTarget(
     url.toString(),
     "GET",
     undefined,
-    exchanges,
+    recordExchange,
     fetchImplementation,
     signal,
   );
@@ -164,7 +178,7 @@ async function postForm(
   credentials: XSessionCredentials,
   url: string,
   fields: Record<string, string>,
-  exchanges: XTargetExchange[],
+  recordExchange: RecordXTargetExchange,
   fetchImplementation: typeof fetch,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -173,7 +187,7 @@ async function postForm(
     url,
     "POST",
     new URLSearchParams(fields),
-    exchanges,
+    recordExchange,
     fetchImplementation,
     signal,
   );
@@ -184,26 +198,41 @@ async function request(
   url: string,
   method: "GET" | "POST",
   body: URLSearchParams | undefined,
-  exchanges: XTargetExchange[],
+  recordExchange: RecordXTargetExchange,
   fetchImplementation: typeof fetch,
   signal?: AbortSignal,
 ): Promise<string> {
-  const occurredAt = new Date().toISOString();
-  const response = await fetchImplementation(url, {
+  const exchange: XTargetExchange = {
+    occurredAt: new Date().toISOString(),
     method,
-    signal: requestSignal(signal),
-    headers: {
-      ...xSessionHeaders(credentials),
-      ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
-    },
-    body,
-  });
-  const responseText = await response.text();
-  exchanges.push({ occurredAt, method, url, status: response.status, responseText });
-  if (!response.ok) {
-    throw new Error(
-      `X非公開APIの呼び出しが失敗しました: ${method} ${new URL(url).pathname} HTTP ${response.status}`,
-    );
+    url,
+    status: null,
+    responseText: null,
+    error: null,
+  };
+  try {
+    const response = await fetchImplementation(url, {
+      method,
+      signal: requestSignal(signal),
+      headers: {
+        ...xSessionHeaders(credentials),
+        ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+      },
+      body,
+    });
+    exchange.status = response.status;
+    const responseText = await response.text();
+    exchange.responseText = responseText;
+    if (!response.ok) {
+      throw new Error(
+        `X非公開APIの呼び出しが失敗しました: ${method} ${new URL(url).pathname} HTTP ${response.status}`,
+      );
+    }
+    return responseText;
+  } catch (error) {
+    exchange.error = error instanceof Error ? error.message : String(error);
+    throw error;
+  } finally {
+    recordExchange(exchange);
   }
-  return responseText;
 }
