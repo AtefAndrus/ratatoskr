@@ -27,7 +27,7 @@ Read Message History は、送信後の埋め込みを確認して表示され�
 Default Install Settings はこれから招待するサーバーにだけ効くので、導入済みのサーバーでは Bot のロールに Read Message History を付けるか、招待し直す。
 付いていないチャンネルでは修復を行わない。
 Send Messages in Threads は、投稿先に選んだスレッドへ送るために要る。
-`/watch add` はこの権限を確認しないので、付いていなくても登録はできるが、投稿は届かない。
+`/watch add` が確認するのは、スレッドのあるチャンネルの View Channel と Send Messages だけなので、この権限が無くても登録はできるが、投稿は届かない。
 非公開のスレッドを投稿先にするときは、Bot をそのスレッドに参加させる。
 
 ### サーバーへの招待
