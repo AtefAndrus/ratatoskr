@@ -1,3 +1,4 @@
+import { errorText } from "../utils/errorText";
 import { isObject } from "../utils/isObject";
 import { type XSessionCredentials, xSessionHeaders } from "./credentials";
 import { requestSignal } from "./requestSignal";
@@ -230,7 +231,7 @@ async function request(
     }
     return responseText;
   } catch (error) {
-    exchange.error = error instanceof Error ? error.message : String(error);
+    exchange.error = errorText(error);
     throw error;
   } finally {
     recordExchange(exchange);
