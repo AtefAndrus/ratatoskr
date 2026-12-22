@@ -62,13 +62,17 @@ describe("isMediaAllowed", () => {
 describe("追加取得の結果の組み立て", () => {
   test("メディアが読めなくても失敗にせず、確定した種別をそのまま返す", () => {
     // 失敗にすると受信アカウント間で共有するキャッシュから消え、同じ応答を何度も引き直すことになる。
-    expect(postLookupFromPost({ types: ["quote"], mediaTypes: null })).toEqual({
+    expect(postLookupFromPost({ types: ["quote"], mediaTypes: null, authorUserId: "42" })).toEqual({
       kinds: ["quotes"],
       mediaTypes: null,
+      authorUserId: "42",
     });
-    expect(postLookupFromPost({ types: ["original"], mediaTypes: ["photo"] })).toEqual({
+    expect(
+      postLookupFromPost({ types: ["original"], mediaTypes: ["photo"], authorUserId: null }),
+    ).toEqual({
       kinds: ["posts"],
       mediaTypes: ["photo"],
+      authorUserId: null,
     });
   });
 });
@@ -121,10 +125,12 @@ describe("追加取得の共有キャッシュ", () => {
       expect(await cache.get(receiverA, client, "100")).toEqual({
         kinds: ["quotes"],
         mediaTypes: null,
+        authorUserId: "42",
       });
       expect(await cache.get(receiverB, client, "100")).toEqual({
         kinds: ["quotes"],
         mediaTypes: null,
+        authorUserId: "42",
       });
       expect(fetches).toBe(1);
     } finally {
@@ -151,8 +157,27 @@ describe("追加取得の共有キャッシュ", () => {
       expect(await cache.get(receiverId, client, "100")).toEqual({
         kinds: ["posts"],
         mediaTypes: ["photo"],
+        authorUserId: "42",
       });
       expect(fetches).toBe(2);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("引いた ID と違う投稿が返ったら、投稿者を分からないものとして扱う", async () => {
+    const context = createTestContext();
+    try {
+      const receiverId = addReceiver(context);
+      const client = {
+        fetchTweetResult: async () => lookupResult({ types: ["original"], mediaTypes: ["photo"] }),
+      };
+
+      expect(await new PostLookupCache(context.exchanges).get(receiverId, client, "101")).toEqual({
+        kinds: ["posts"],
+        mediaTypes: ["photo"],
+        authorUserId: null,
+      });
     } finally {
       context.db.close();
     }
@@ -550,7 +575,7 @@ describe("Web Push 経路のメディア判定", () => {
         classifyPost: async (postId) => {
           lookups.push(postId);
           // 引くのは元投稿なので、返る種別は元投稿のもの。リポストの種別を上書きしてはならない。
-          return { kinds: ["posts"], mediaTypes: ["photo"] };
+          return { kinds: ["posts"], mediaTypes: ["photo"], authorUserId: null };
         },
       });
 
@@ -600,7 +625,7 @@ describe("Web Push 経路のメディア判定", () => {
         notifications: context.notifications,
         targets: context.targets,
         delivery: new DeliveryService(context.routes, context.deliveries, sender),
-        classifyPost: async () => ({ kinds: ["reposts"], mediaTypes: [] }),
+        classifyPost: async () => ({ kinds: ["reposts"], mediaTypes: [], authorUserId: null }),
       });
 
       const originalId = recentPostId();
@@ -632,7 +657,7 @@ describe("Web Push 経路のメディア判定", () => {
         delivery: new DeliveryService(context.routes, context.deliveries, sender),
         classifyPost: async (postId) => {
           lookups.push(postId);
-          return { kinds: ["reposts"], mediaTypes: ["photo"] };
+          return { kinds: ["reposts"], mediaTypes: ["photo"], authorUserId: null };
         },
       });
 
@@ -673,7 +698,7 @@ describe("Web Push 経路のメディア判定", () => {
         delivery: new DeliveryService(context.routes, context.deliveries, sender),
         classifyPost: async () => {
           lookups += 1;
-          return { kinds: ["posts"], mediaTypes: ["photo"] };
+          return { kinds: ["posts"], mediaTypes: ["photo"], authorUserId: null };
         },
       });
 
@@ -769,7 +794,7 @@ describe("Web Push 経路のメディア判定", () => {
         targets: context.targets,
         delivery: new DeliveryService(context.routes, context.deliveries, sender),
         // 取得は成立している。読めなかったのはメディアだけ。
-        classifyPost: async () => ({ kinds: ["quotes"], mediaTypes: null }),
+        classifyPost: async () => ({ kinds: ["quotes"], mediaTypes: null, authorUserId: null }),
       });
 
       const originalId = recentPostId();

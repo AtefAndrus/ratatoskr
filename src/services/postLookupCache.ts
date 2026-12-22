@@ -4,13 +4,13 @@ import { metrics } from "../utils/metrics";
 import { SharedPromiseCache } from "../utils/sharedPromiseCache";
 import type { XInternalGraphqlClient } from "../x/internalGraphql";
 
-/** 種別とメディアを覚えておく投稿の件数。通知が届いてから配信するまでの間だけ効けばよいので小さくてよい。 */
+/** 投稿を引いた結果を覚えておく投稿の件数。通知が届いてから配信するまでの間だけ効けばよいので小さくてよい。 */
 const DEFAULT_LIMIT = 500;
 
 type TweetLookupClient = Pick<XInternalGraphqlClient, "fetchTweetResult">;
 
 /**
- * 投稿 1 件の種別とメディアを、受信アカウントをまたいで一度だけ解決する。
+ * 投稿 1 件の種別、メディア、投稿者を、受信アカウントをまたいで一度だけ解決する。
  * 受信アカウントは全員が同じ投稿の通知を受け取るため、経路単位の重複排除より前に走るこの取得だけが
  * 受信台数分だけ重複する。解決中の Promise ごと共有して 1 回に畳む。
  * 投稿の種別は後から変わらないので、期限切れは設けず件数だけで打ち切る。
@@ -55,6 +55,8 @@ export class PostLookupCache {
     if (result.post === null) {
       throw new Error(result.error ?? result.parseError ?? "投稿を取得できませんでした");
     }
-    return postLookupFromPost(result.post);
+    const lookup = postLookupFromPost(result.post);
+    // 引いた ID と違う投稿が返ったら、その投稿者を、引いた投稿の投稿者とみなさない。
+    return result.post.postId === postId ? lookup : { ...lookup, authorUserId: null };
   }
 }

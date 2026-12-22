@@ -176,7 +176,7 @@ bun run cli admin /admin/logs "level=warn&lines=100"
 弾く条件は次のとおりで、どれも投稿先ごとの記録を残さない。
 
 - `routes[].enabled` が false である。
-- `routes[].kinds` が投稿の種別を許していない。内部 GraphQL の種別は観測の `typesJson` で決まる。Web Push は通知の投稿者が監視対象と違えばリポストとし、同じなら投稿 1 件を取得して通常投稿か引用かを決める。その取得に失敗すると通常投稿と引用の両方とみなし、どちらかを許す投稿先には送る。
+- `routes[].kinds` が投稿の種別を許していない。内部 GraphQL の種別は観測の `typesJson` で決まる。Web Push は通知を起こした投稿の ID が URL の投稿と違えばリポストとし (通知にその ID が無いときは URL の投稿者で決める)、同じなら投稿 1 件を取得して通常投稿か引用かを決める。その取得に失敗すると通常投稿と引用の両方とみなし、どちらかを許す投稿先には送る。
 - `routes[].mediaFilter` が `photo` で、投稿に画像が無いか、画像の有無を判定できなかった。
 - 投稿時刻が `routes[].createdAt` より前である。比べる時刻は配信に使った ID のもので、リポストならリポスト自体の時刻になる。内部 GraphQL は観測の `createdAt` を使い、無いときと Web Push では `postIds[].postedAt` を使う。
 - 停止中投稿の補完で、観測の `createdAt` が `/admin/backlog` の `notBefore` より前か、`createdAt` が無い。補完のこの判定は投稿 ID の時刻で補わない。
