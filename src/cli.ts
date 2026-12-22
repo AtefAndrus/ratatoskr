@@ -1,6 +1,6 @@
 import { loadEnvFile } from "./config";
 import { openDatabase } from "./db";
-import { ReceiverRepository } from "./db/repositories/receivers";
+import { ReceiverRepository, type ReceiverCredentialsInput } from "./db/repositories/receivers";
 import { RouteRepository } from "./db/repositories/routes";
 import { TargetRepository } from "./db/repositories/targets";
 import { runAdminCommand } from "./http/adminClient";
@@ -138,11 +138,7 @@ async function main(name: string | undefined, rest: string[]): Promise<void> {
   }
 }
 
-async function readCredentials(): Promise<{
-  authToken: string;
-  csrfToken: string;
-  bearerToken?: string;
-}> {
+async function readCredentials(): Promise<ReceiverCredentialsInput> {
   if (process.stdin.isTTY && process.stdout.isTTY) {
     const authToken = await readHiddenLine("X auth_token: ");
     const csrfToken = await readHiddenLine("X ct0: ");

@@ -19,7 +19,7 @@ export async function upsertEnvValue(filePath: string, name: string, value: stri
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
   }
-  const line = `${name}=${quoteIfNeeded(value)}`;
+  const line = `${name}=${formatValue(value)}`;
   const index = lines.findIndex((existing) => existing.trimStart().startsWith(`${name}=`));
   if (index >= 0) {
     lines[index] = line;
@@ -45,6 +45,20 @@ export async function upsertEnvValue(filePath: string, name: string, value: stri
   }
 }
 
-function quoteIfNeeded(value: string): string {
-  return /[\s#"']/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value;
+/**
+ * Bun の自動読み込みと loadEnvFile のどちらで読んでも、元の値に戻る書き方を選ぶ。
+ * 引用符や $ をエスケープしないのは、loadEnvFile が戻さず、Bun も引用符のエスケープを戻さないため。
+ */
+function formatValue(value: string): string {
+  // Bun は、引用符の種類によらず $NAME を変数として展開し、\$ を $ に戻す。
+  if (!/\$[A-Za-z0-9_{]|\\\$/.test(value)) {
+    const bare = !/^[\s"'`]|\s$|#/.test(value);
+    if (bare && !/\s/.test(value)) return value;
+    if (!/["\\]/.test(value)) return `"${value}"`;
+    if (!value.includes("'") && !value.endsWith("\\")) return `'${value}'`;
+    if (bare) return value;
+  }
+  throw new Error(
+    "読み込むときに元に戻せない値です。変数の形の $ を含むか、引用符で囲む必要があるのに囲めません",
+  );
 }
