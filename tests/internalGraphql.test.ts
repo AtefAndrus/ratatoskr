@@ -103,6 +103,18 @@ describe("X 内部 GraphQL", () => {
     expect(classifyTweetResult(tweetByUser({}))?.authorDisplayName).toBeNull();
   });
 
+  test("投稿者のハンドルは core.screen_name を優先し、無ければ legacy.screen_name を読む", () => {
+    expect(
+      classifyTweetResult(
+        tweetByUser({ core: { screen_name: "New" }, legacy: { screen_name: "Old" } }),
+      )?.authorHandle,
+    ).toBe("new");
+    expect(classifyTweetResult(tweetByUser({ legacy: { screen_name: "Old" } }))?.authorHandle).toBe(
+      "old",
+    );
+    expect(classifyTweetResult(tweetByUser({}))?.authorHandle).toBeNull();
+  });
+
   test("Bottomカーソルを抽出し、固定投稿を重なり判定と投稿枠から外す", () => {
     const payload = {
       data: {

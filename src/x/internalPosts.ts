@@ -149,13 +149,7 @@ export function classifyTweetResult(raw: unknown): InternalTimelinePost | null {
     }
   }
   if (types.length === 0) types.push("original");
-  const core = isObject(result.core) ? result.core : null;
-  const userResult =
-    core !== null && isObject(core.user_results) && isObject(core.user_results.result)
-      ? core.user_results.result
-      : null;
-  const userLegacy = userResult !== null && isObject(userResult.legacy) ? userResult.legacy : null;
-  const userCore = userResult !== null && isObject(userResult.core) ? userResult.core : null;
+  const author = readAuthor(result);
   const referencedPostIds = types.includes("repost")
     ? [readNestedRestId(legacy.retweeted_status_result)]
     : [legacy.in_reply_to_status_id_str, readNestedRestId(result.quoted_status_result)];
@@ -163,9 +157,8 @@ export function classifyTweetResult(raw: unknown): InternalTimelinePost | null {
     postId: result.rest_id,
     createdAt: parseXDate(legacy.created_at),
     authorUserId: typeof legacy.user_id_str === "string" ? legacy.user_id_str : null,
-    authorHandle:
-      readFirstString(userCore?.screen_name, userLegacy?.screen_name)?.toLowerCase() ?? null,
-    authorDisplayName: readFirstString(userCore?.name, userLegacy?.name),
+    authorHandle: author.handle,
+    authorDisplayName: author.displayName,
     types,
     referencedPostIds: [
       ...new Set(referencedPostIds.filter((value): value is string => typeof value === "string")),
@@ -283,13 +276,21 @@ function unwrapTweetResult(value: unknown): unknown {
 function readNestedAuthorHandle(value: unknown): string | null {
   if (!isObject(value)) return null;
   const result = unwrapTweetResult(value.result);
-  if (!isObject(result) || !isObject(result.core)) return null;
-  const userResults = result.core.user_results;
+  return isObject(result) ? readAuthor(result).handle : null;
+}
+
+function readAuthor(result: Record<string, unknown>): {
+  handle: string | null;
+  displayName: string | null;
+} {
+  const userResults = isObject(result.core) ? result.core.user_results : null;
   const user = isObject(userResults) && isObject(userResults.result) ? userResults.result : null;
-  if (user === null) return null;
-  const userCore = isObject(user.core) ? user.core : null;
-  const userLegacy = isObject(user.legacy) ? user.legacy : null;
-  return readFirstString(userCore?.screen_name, userLegacy?.screen_name)?.toLowerCase() ?? null;
+  const core = isObject(user?.core) ? user.core : null;
+  const legacy = isObject(user?.legacy) ? user.legacy : null;
+  return {
+    handle: readFirstString(core?.screen_name, legacy?.screen_name)?.toLowerCase() ?? null,
+    displayName: readFirstString(core?.name, legacy?.name),
+  };
 }
 
 function readNestedRestId(value: unknown): string | null {
