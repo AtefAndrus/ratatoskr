@@ -5,8 +5,9 @@ import type {
   DeliverySource,
   NewQueuedDelivery,
 } from "../db/repositories/deliveries";
-import type { GuildSettingsRepository, LinkDomain } from "../db/repositories/guildSettings";
+import type { GuildSettingsRepository } from "../db/repositories/guildSettings";
 import type { RouteRecord, RouteRepository } from "../db/repositories/routes";
+import { isFxEmbedDomain, rewritePostUrl } from "../linkDomain";
 import { isMediaAllowed, type MediaFilter, type MediaTypes } from "../mediaFilter";
 import { isKindAllowed, type PostKind, type RouteKinds } from "../postKinds";
 import { errorText } from "../utils/errorText";
@@ -78,20 +79,6 @@ interface PreparedPost {
   reobserved: boolean;
   queueInputs: NewQueuedDelivery[];
   result: DeliveryResult;
-}
-
-/** x.com の投稿 URL をサーバー設定のドメインに差し替える。x.com 以外のホストはそのまま返す。 */
-export function rewritePostUrl(postUrl: string, linkDomain: LinkDomain): string {
-  if (linkDomain === "x.com") return postUrl;
-  let parsed: URL;
-  try {
-    parsed = new URL(postUrl);
-  } catch {
-    return postUrl;
-  }
-  if (parsed.hostname !== "x.com" && parsed.hostname !== "www.x.com") return postUrl;
-  parsed.hostname = linkDomain;
-  return parsed.toString();
 }
 
 /** Discord 受理後から送信済み状態の保存までに停止した場合は、欠落を避けるため再送する。 */
@@ -285,7 +272,7 @@ export class DeliveryService {
           sent.messageId,
           new Date(sentAtMs).toISOString(),
         );
-        if (linkDomain === "fixupx.com" || linkDomain === "fixvx.com") {
+        if (isFxEmbedDomain(linkDomain)) {
           if (sent.embedLinks === true) {
             try {
               this.embedRepair?.schedule({

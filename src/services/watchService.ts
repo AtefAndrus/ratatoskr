@@ -1,8 +1,9 @@
 import { parseHandleInput } from "../db/handle";
-import type { GuildSettingsRepository, LinkDomain } from "../db/repositories/guildSettings";
+import type { GuildSettingsRepository } from "../db/repositories/guildSettings";
 import type { ReceiverRepository } from "../db/repositories/receivers";
 import type { RouteRecord, RouteRepository, RouteWithTarget } from "../db/repositories/routes";
 import type { TargetRecord, TargetRepository } from "../db/repositories/targets";
+import type { LinkDomain } from "../linkDomain";
 import type { MediaFilter } from "../mediaFilter";
 import type { RouteKinds } from "../postKinds";
 import { errorText } from "../utils/errorText";
