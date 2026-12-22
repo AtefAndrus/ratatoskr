@@ -234,7 +234,7 @@ describe("admin endpoints", () => {
     }
   });
 
-  test.each(AUDIT_LISTS)("$op は無効な until と before を 400 にする", async ({ op }) => {
+  test.each(AUDIT_LISTS)("$op は無効な limit、until、before を 400 にする", async ({ op }) => {
     const router = createAdminRouter({
       adminApiSecret: SECRET,
       read: () => {
@@ -249,11 +249,48 @@ describe("admin endpoints", () => {
       expect(result.status).toBe(400);
       expect(await result.json()).toEqual({ error });
     };
+    for (const raw of ["", "0", "1.5", "1001", "invalid"]) {
+      await check(`limit=${raw}&until=invalid`, "Invalid limit");
+    }
     await check("until=invalid", "Invalid until");
     await check("before=1", "before requires until");
     for (const raw of ["", "1.5", "-1", "9007199254740992", "invalid"]) {
       await check(`until=${TIE_TIME}&before=${raw}`, "Invalid before");
     }
+  });
+
+  test("deliveries の status と logs の level は、決まった値だけを受け付ける", async () => {
+    const requests: AdminReadRequest[] = [];
+    const router = createAdminRouter({
+      adminApiSecret: SECRET,
+      read: async (request) => {
+        requests.push(request);
+        return { status: 200, body: "{}", headers: {} };
+      },
+      receiverStatuses: () => [],
+    });
+    const get = async (query: string) =>
+      await router(await signedRequest(`http://localhost:3000/admin/${query}`));
+    for (const status of ["sent", "failed", "skipped_duplicate"] as const) {
+      expect((await get(`deliveries?limit=1000&status=${status}`)).status).toBe(200);
+      expect(requests.at(-1)).toEqual({
+        op: "deliveries",
+        limit: 1_000,
+        status,
+      });
+    }
+    for (const level of ["debug", "info", "warn", "error"]) {
+      expect((await get(`logs?level=${level}`)).status).toBe(200);
+    }
+    for (const raw of ["", "SENT", "bogus"]) {
+      const status = await get(`deliveries?status=${raw}`);
+      expect(status.status).toBe(400);
+      expect(await status.json()).toEqual({ error: "Invalid status" });
+      const level = await get(`logs?level=${raw}`);
+      expect(level.status).toBe(400);
+      expect(await level.json()).toEqual({ error: "Invalid level" });
+    }
+    expect(requests).toHaveLength(3);
   });
 
   test("until の時差の + をクエリにそのまま書くと空白に復号されるが、+ に戻して同じ時刻として読む", async () => {
