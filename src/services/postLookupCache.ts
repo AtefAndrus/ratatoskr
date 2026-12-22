@@ -31,7 +31,7 @@ export class PostLookupCache {
 
   /**
    * 投稿 1 件を内部 GraphQL で引く。応答は調査用に外部交換記録へ残す。
-   * 投稿そのものを取得できなければ例外にする。共有キャッシュは失敗を捨てるので、次の通知で引き直せる。
+   * 投稿そのものを取得できないか、別の投稿が返れば例外にする。共有キャッシュは失敗を捨てるので、次の通知で引き直せる。
    * メディアが読めなかっただけなら成功として返す。取得は成立しており、種別は確定しているため。
    */
   private async fetch(
@@ -55,8 +55,9 @@ export class PostLookupCache {
     if (result.post === null) {
       throw new Error(result.error ?? result.parseError ?? "投稿を取得できませんでした");
     }
-    const lookup = postLookupFromPost(result.post);
-    // 引いた ID と違う投稿が返ったら、その投稿者を、引いた投稿の投稿者とみなさない。
-    return result.post.postId === postId ? lookup : { ...lookup, authorUserId: null };
+    if (result.post.postId !== postId) {
+      throw new Error(`引いた投稿と違う ID の投稿が返りました: ${result.post.postId}`);
+    }
+    return postLookupFromPost(result.post);
   }
 }

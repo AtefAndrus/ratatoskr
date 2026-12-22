@@ -79,6 +79,7 @@ describe("追加取得の結果の組み立て", () => {
 
 function lookupResult(
   post: { types: InternalPostType[]; mediaTypes: string[] | null } | null,
+  postId = "100",
 ): InternalTweetLookupResult {
   return {
     fetchedAt: "2026-09-05T00:00:00.000Z",
@@ -99,7 +100,7 @@ function lookupResult(
       post === null
         ? null
         : timelinePost({
-            postId: "100",
+            postId,
             types: post.types,
             mediaTypes: post.mediaTypes,
           }),
@@ -165,18 +166,20 @@ describe("追加取得の共有キャッシュ", () => {
     }
   });
 
-  test("引いた ID と違う投稿が返ったら、投稿者を分からないものとして扱う", async () => {
+  test("引いた ID と違う投稿が返ったら残さず、別の受信アカウントで引き直す", async () => {
     const context = createTestContext();
     try {
-      const receiverId = addReceiver(context);
-      const client = {
-        fetchTweetResult: async () => lookupResult({ types: ["original"], mediaTypes: ["photo"] }),
-      };
+      const cache = new PostLookupCache(context.exchanges);
+      const client = (postId: string) => ({
+        fetchTweetResult: async () =>
+          lookupResult({ types: ["original"], mediaTypes: ["photo"] }, postId),
+      });
 
-      expect(await new PostLookupCache(context.exchanges).get(receiverId, client, "101")).toEqual({
-        kinds: ["posts"],
-        mediaTypes: ["photo"],
-        authorUserId: null,
+      await expect(cache.get(addReceiver(context, "a"), client("999"), "100")).rejects.toThrow(
+        "違う ID の投稿",
+      );
+      expect(await cache.get(addReceiver(context, "b"), client("100"), "100")).toMatchObject({
+        authorUserId: "42",
       });
     } finally {
       context.db.close();

@@ -8,10 +8,9 @@ export interface NotificationSource {
 
 /**
  * 通知を起こした監視対象と、リポストかどうかを決める。決められなければ null を返し、Discord へは送らない。
- * 定期の取得が同じ投稿を見つければ、そのときに送られる。
  *
  * 通知にあるのは表示名と、URL の投稿者のユーザー名だけで、どちらも別のアカウントと重なりうる。
- * 名前だけで 1 つに決まらないときは、通知を起こした投稿の投稿者をユーザー ID で確認する。
+ * 名前だけで 1 つに決まらないときは、投稿者をユーザー ID で確認する。
  * `targets` には無効な監視対象も渡す。X 側のフォローは残り、通知が届き続けるためである。
  */
 export async function resolveNotificationSource(
@@ -24,23 +23,38 @@ export async function resolveNotificationSource(
 ): Promise<NotificationSource | null> {
   const { postId, tagPostId, authorHandle, notificationTitle } = notification;
   if (postId === null) return null;
-  const titled = targets.filter((target) => target.displayName === notificationTitle);
-  const sole = titled.length === 1 ? titled[0]! : null;
+  const named = targets.filter(
+    (target) => target.displayName === notificationTitle || target.handle === authorHandle,
+  );
+  if (named.length === 0) return null;
   const isRepost = tagPostId !== null && tagPostId !== postId;
-  if (sole !== null) {
-    if (isRepost) return { target: sole, isRepost };
-    if (authorHandle === null || authorHandle === sole.handle) {
-      return { target: sole, isRepost: false };
+  const titled = findSoleTarget(targets, notificationTitle);
+  if (titled !== null) {
+    if (isRepost) return { target: titled, isRepost };
+    if (authorHandle === null || authorHandle === titled.handle) {
+      return { target: titled, isRepost };
     }
   }
-  if (titled.length === 0 && !targets.some((target) => target.handle === authorHandle)) return null;
-  if (tagPostId === null) {
-    // tag が無いと通知を起こした投稿が分からず、URL の投稿者が表示名の対象かどうかしか確認できない。
-    if (sole === null) return null;
-    const authorUserId = await lookUpAuthor(postId);
-    return authorUserId === null ? null : { target: sole, isRepost: authorUserId !== sole.userId };
-  }
-  const sourceUserId = await lookUpAuthor(tagPostId);
-  const target = targets.find((candidate) => candidate.userId === sourceUserId);
-  return target === undefined ? null : { target, isRepost };
+  const authorUserId = await lookUpAuthor(tagPostId ?? postId);
+  if (authorUserId === null) return null;
+  const author = targets.find((target) => target.userId === authorUserId);
+  if (author !== undefined) return { target: author, isRepost };
+  // tag が無いと通知を起こした投稿が分からないので、監視対象でない投稿者の投稿は、表示名の対象のリポストとみなす。
+  return tagPostId === null && titled !== null ? { target: titled, isRepost: true } : null;
+}
+
+/**
+ * 表示名が 1 つの監視対象だけに一致すれば返す。
+ * 同じユーザー名の監視対象がほかにあれば、どちらかの名前が古く、表示名も信用できないので返さない。
+ */
+function findSoleTarget(
+  targets: readonly TargetRecord[],
+  displayName: string | null,
+): TargetRecord | null {
+  const [target, ...others] = targets.filter((candidate) => candidate.displayName === displayName);
+  if (target === undefined || others.length > 0) return null;
+  const sharesHandle = targets.some(
+    (candidate) => candidate !== target && candidate.handle === target.handle,
+  );
+  return sharesHandle ? null : target;
 }

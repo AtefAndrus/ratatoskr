@@ -193,7 +193,7 @@ describe("投稿種別のフィルタ", () => {
     }
   });
 
-  test("TweetResultByRestId の応答から種別を確定する", () => {
+  test("TweetResultByRestId の応答から種別と投稿者を確定する", () => {
     const quote = extractTweetResult({
       data: {
         tweetResult: {
@@ -209,7 +209,12 @@ describe("投稿種別のフィルタ", () => {
         },
       },
     });
-    expect(quote).toMatchObject({ postId: "10", authorHandle: "example", types: ["quote"] });
+    expect(quote).toMatchObject({
+      postId: "10",
+      authorUserId: "1",
+      authorHandle: "example",
+      types: ["quote"],
+    });
     expect(extractTweetResult({ data: {} })).toBeNull();
     expect(extractTweetResult({ data: { tweetResult: {} } })).toBeNull();
   });

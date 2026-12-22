@@ -86,15 +86,42 @@ describe("通知を起こした監視対象の決定", () => {
     expect((await resolve(post)).source).toBeNull();
   });
 
-  test("tag の無い通知は、表示名が 1 つに決まるときだけ、URL の投稿者で投稿かリポストかを決める", async () => {
-    const sole = { tagPostId: null, authorHandle: "renamed", notificationTitle: "単独" };
-    expect((await resolve(sole, { "10": "3" })).source).toEqual(["charlie", "post"]);
-    expect((await resolve(sole, { "10": "99" })).source).toEqual(["charlie", "repost"]);
-    expect((await resolve(sole)).source).toBeNull();
+  test("同じユーザー名の監視対象がほかにあれば、表示名が 1 つに一致しても投稿者を確認する", async () => {
+    const former = target({ id: 1, userId: "1", handle: "shared", displayName: "D" });
+    const current = target({ id: 2, userId: "2", handle: "shared", displayName: "E" });
+    const post = { tagPostId: "10", authorHandle: "shared", notificationTitle: "D" };
+    expect(
+      (
+        await resolveNotificationSource(
+          [former, current],
+          { postId: "10", ...post },
+          async () => "2",
+        )
+      )?.target.userId,
+    ).toBe("2");
+    const repost = { tagPostId: "20", authorHandle: "someone", notificationTitle: "D" };
+    expect(
+      (
+        await resolveNotificationSource(
+          [former, current],
+          { postId: "10", ...repost },
+          async () => "2",
+        )
+      )?.target.userId,
+    ).toBe("2");
+    expect((await resolve(repost, {}, [former, current])).source).toBeNull();
+  });
+
+  test("tag の無い通知は、URL の投稿者が監視対象ならその投稿、違えば表示名の対象のリポストとする", async () => {
+    const mismatched = { tagPostId: null, authorHandle: "renamed", notificationTitle: "単独" };
+    expect((await resolve(mismatched, { "10": "3" })).source).toEqual(["charlie", "post"]);
+    expect((await resolve(mismatched, { "10": "1" })).source).toEqual(["alpha", "post"]);
+    expect((await resolve(mismatched, { "10": "99" })).source).toEqual(["charlie", "repost"]);
+    expect((await resolve(mismatched)).source).toBeNull();
     for (const notificationTitle of ["同名", null]) {
-      expect(
-        await resolve({ tagPostId: null, authorHandle: "alpha", notificationTitle }, { "10": "1" }),
-      ).toEqual({ source: null, lookups: [] });
+      const undecided = { tagPostId: null, authorHandle: "alpha", notificationTitle };
+      expect((await resolve(undecided, { "10": "1" })).source).toEqual(["alpha", "post"]);
+      expect((await resolve(undecided, { "10": "99" })).source).toBeNull();
     }
   });
 
