@@ -1,15 +1,12 @@
-import type { DeliveryStatus } from "../db/repositories/deliveries";
+import { DELIVERY_STATUSES } from "../db/repositories/deliveries";
 import type { TimePage } from "../db/repositories/recentPage";
 import type { ReceiverStatus } from "../services/receiverSupervisor";
-import { getRecentLogs, type LogLevel } from "../utils/logger";
+import { getRecentLogs, LOG_LEVELS } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { verifyAdminRequest } from "./adminAuth";
-import type { AdminReadRequest, AdminReadResponse } from "./adminReads";
+import { type AdminReadRequest, type AdminReadResponse, MAX_LIST_LIMIT } from "./adminReads";
 
-const VALID_LEVELS: ReadonlySet<string> = new Set(["debug", "info", "warn", "error"]);
-const VALID_STATUSES: ReadonlySet<string> = new Set(["sent", "failed", "skipped_duplicate"]);
 const DEFAULT_LIMIT = 50;
-const MAX_LIMIT = 1_000;
 const MAX_LOG_LINES = 5_000;
 
 export interface AdminEndpointDependencies {
@@ -35,7 +32,7 @@ function readLimit(url: URL): number | Response {
   const raw = url.searchParams.get("limit");
   if (raw === null) return DEFAULT_LIMIT;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1 || value > MAX_LIMIT)
+  if (!Number.isInteger(value) || value < 1 || value > MAX_LIST_LIMIT)
     return jsonError(400, "Invalid limit");
   return value;
 }
@@ -67,6 +64,25 @@ function readTimePage(url: URL): TimePage | undefined | Response {
   const before = readBefore(url);
   if (before instanceof Response) return before;
   return { until: new Date(ms).toISOString(), before };
+}
+
+/** 時刻の順に並べる一覧に共通の、件数と続きの位置を読む。 */
+function readListRange(url: URL): { limit: number; page: TimePage | undefined } | Response {
+  const limit = readLimit(url);
+  if (limit instanceof Response) return limit;
+  const page = readTimePage(url);
+  if (page instanceof Response) return page;
+  return { limit, page };
+}
+
+function readChoice<T extends string>(
+  url: URL,
+  name: string,
+  choices: readonly T[],
+): T | undefined | Response {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return undefined;
+  return choices.find((choice) => choice === raw) ?? jsonError(400, `Invalid ${name}`);
 }
 
 /**
@@ -105,9 +121,8 @@ export function createAdminRouter(
     {
       match: (pathname) => pathname === "/admin/logs",
       handle: (url) => {
-        const levelRaw = url.searchParams.get("level");
-        if (levelRaw !== null && !VALID_LEVELS.has(levelRaw))
-          return jsonError(400, "Invalid level");
+        const level = readChoice(url, "level", LOG_LEVELS);
+        if (level instanceof Response) return level;
         const linesRaw = url.searchParams.get("lines");
         let lines = 200;
         if (linesRaw !== null) {
@@ -123,7 +138,7 @@ export function createAdminRouter(
           since = new Date(ms);
         }
         const recent = getRecentLogs({
-          level: (levelRaw as LogLevel | null) ?? undefined,
+          level,
           lines,
           since,
         });
@@ -144,44 +159,32 @@ export function createAdminRouter(
     {
       match: (pathname) => pathname === "/admin/notifications",
       handle: (url) => {
-        const limit = readLimit(url);
-        if (limit instanceof Response) return limit;
-        const page = readTimePage(url);
-        if (page instanceof Response) return page;
+        const range = readListRange(url);
+        if (range instanceof Response) return range;
         const kind = url.searchParams.get("kind") ?? undefined;
-        return read({ op: "notifications", limit, kind, page });
+        return read({ op: "notifications", ...range, kind });
       },
     },
     {
       match: (pathname) => pathname === "/admin/deliveries",
       handle: (url) => {
-        const limit = readLimit(url);
-        if (limit instanceof Response) return limit;
-        const page = readTimePage(url);
-        if (page instanceof Response) return page;
-        const status = url.searchParams.get("status");
-        if (status !== null && !VALID_STATUSES.has(status)) return jsonError(400, "Invalid status");
-        return read({
-          op: "deliveries",
-          limit,
-          status: (status as DeliveryStatus | null) ?? undefined,
-          page,
-        });
+        const range = readListRange(url);
+        if (range instanceof Response) return range;
+        const status = readChoice(url, "status", DELIVERY_STATUSES);
+        if (status instanceof Response) return status;
+        return read({ op: "deliveries", ...range, status });
       },
     },
     {
       match: (pathname) => pathname === "/admin/observations",
       handle: (url) => {
-        const limit = readLimit(url);
-        if (limit instanceof Response) return limit;
-        const page = readTimePage(url);
-        if (page instanceof Response) return page;
+        const range = readListRange(url);
+        if (range instanceof Response) return range;
         return read({
           op: "observations",
-          limit,
+          ...range,
           targetHandle: url.searchParams.get("target") ?? undefined,
           errorsOnly: url.searchParams.get("errors") === "1",
-          page,
         });
       },
     },
@@ -206,15 +209,12 @@ export function createAdminRouter(
     {
       match: (pathname) => pathname === "/admin/exchanges",
       handle: (url) => {
-        const limit = readLimit(url);
-        if (limit instanceof Response) return limit;
-        const page = readTimePage(url);
-        if (page instanceof Response) return page;
+        const range = readListRange(url);
+        if (range instanceof Response) return range;
         return read({
           op: "exchanges",
-          limit,
+          ...range,
           source: url.searchParams.get("source") ?? undefined,
-          page,
         });
       },
     },
