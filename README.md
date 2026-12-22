@@ -1,79 +1,132 @@
-# ratatoskr
+<h1 align="center">
+  <img src="assets/banner.png" alt="ratatoskr" width="680">
+</h1>
 
-<img src="assets/icon.png" alt="ratatoskr" width="128" align="right">
+<p align="center">
+  X アカウントの投稿を Discord チャンネルへ届ける、自分のサーバーで動かす Bot。
+</p>
 
-監視対象の X アカウントの投稿 URL を Discord チャンネルへ中継する Bot である。
-名前は北欧神話でユグドラシルの梢と根の間を駆けて言葉を運ぶリスに由来する。
+<p align="center">
+  <a href="https://github.com/AtefAndrus/ratatoskr/actions/workflows/ci.yml"><img src="https://github.com/AtefAndrus/ratatoskr/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/AtefAndrus/ratatoskr/releases/latest"><img src="https://img.shields.io/github/v/release/AtefAndrus/ratatoskr" alt="最新の Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/AtefAndrus/ratatoskr" alt="ライセンス"></a>
+</p>
 
-X 公式 API は使わない。
-受信用の X アカウントで監視対象をフォローし、X が Firefox 向けに送る Web Push 通知を Mozilla AutoPush から直接受信して復号する。
-Web Push が配信しない返信は、X の内部 GraphQL を適応間隔で取得して補完する。
-Bot の停止中に作成された投稿も、復帰後に内部 GraphQL の Bottom カーソルをたどって取得できる範囲まで補完する。
-両経路で検出した投稿は永続送信キューへまとめ、Discord チャンネルごとに一度だけ送る。
+<p align="center">
+  <a href="#特徴">特徴</a> ·
+  <a href="#はじめかた">はじめかた</a> ·
+  <a href="#コマンド">コマンド</a> ·
+  <a href="#環境変数">環境変数</a> ·
+  <a href="#ドキュメント">ドキュメント</a> ·
+  <a href="#開発">開発</a>
+</p>
 
-## 仕組み
+ratatoskr は、指定した X アカウントの新しい投稿を見つけ、その URL を Discord のチャンネルへ送る。
+X 公式 API は使わず、受信用に用意した X アカウントへ届く通知と、X の Web 版が使う内部 API から投稿を見つける。
+名前は、北欧神話で世界樹ユグドラシルの梢と根の間を駆けて言葉を運ぶリスに由来する。
+
+> [!WARNING]
+> 受信用の X アカウントは、X の利用規約上のリスクを負う。
+> ふだん使うアカウントではなく、専用の捨てアカウントを使う。
+
+## 特徴
+
+- **X 公式 API が不要**：API キーの代わりに、受信用の X アカウントでログインした Cookie を使う。
+- **通知による受信**：X が Firefox 向けに送る Web Push 通知を直接受け取る。通知が届かない返信は、内部 API を定期的に取得して補う。
+- **停止中の投稿の補完**：Bot が止まっている間の投稿も、再開した後に X から取得できる範囲までさかのぼって送る。
+- **投稿先ごとの絞り込み**：通常投稿、引用、リポスト、返信のどれを送るかと、画像付きの投稿だけを送るかを、投稿先ごとに選べる。
+- **投稿先の自由な組み合わせ**：1 つのアカウントを複数のチャンネルへ送ることも、複数のアカウントを 1 つのチャンネルへ集めることもできる。
+- **埋め込みの整形**：投稿 URL のドメインを `fixupx.com` か `fixvx.com` に替えて、動画や複数の画像を Discord で見やすくできる。
+- **受信アカウントの冗長化**：受信用の X アカウントを複数登録すると、1 つが通知を落としても他が補う。
+- **コンテナ 1 つで動作**：データは SQLite の 1 ファイルに保存し、別のデータベースは要らない。
+
+## 使用例
+
+サーバーで次のコマンドを実行すると、`@example` の投稿のうち返信以外が `#x-feed` に届くようになる。
 
 ```text
-X (通知)  ──Web Push──▶ Mozilla AutoPush ──WebSocket──▶ ┐
-                                                        ├─▶ 復号・解析・重複排除 ──▶ Discord チャンネル
-X (内部 GraphQL) ◀──適応ポーリング── 受信アカウント ──▶ ┘
+/watch add account:https://x.com/example channel:#x-feed replies:False
 ```
 
-- **受信アカウント**：監視対象をフォローし、通知を受け取る専用の X アカウント。CLI で登録し、複数あれば互いの取りこぼしを補う。
-- **監視対象**：投稿を中継する X アカウント。Discord の `/watch add` で登録する。
-- **経路**：監視対象と投稿先チャンネルの組。n:m で対応し、同じ対象を複数チャンネルへ流すことも、複数の対象を 1 つのチャンネルへ集約することもできる。
+Bot は、登録した内容をチャンネルに返す。
 
-ランタイムは Bun、永続化は SQLite 1 ファイルで、公開しているコンテナイメージを Docker や Kubernetes で動かせる。
+> **監視対象を追加しました**
+>
+> **Example Account ([@example](https://x.com/example))**
+>
+> - 投稿先: `#x-feed`
+> - 送る種別: 通常投稿, 引用, リポスト
+>
+> 除外: 返信
+
+以後、新しい投稿の URL が `#x-feed` に送られ、Discord がその URL のプレビューを展開する。
 
 ## はじめかた
 
-1. Discord Developer Portal でアプリケーションを作り、Bot Token と Application ID を控える。設定値は [docs/setup.md](docs/setup.md#discord-アプリケーション) を参照する。
-2. 依存を入れ、秘密情報を `.env.local` に書く。
+### 用意するもの
+
+- Discord の Bot の Token と Application ID。アプリケーションの設定値は [docs/setup.md](docs/setup.md#discord-アプリケーション) にある。
+- 受信用の X アカウントと、その Cookie の `auth_token` と `ct0`。取り方は [docs/setup.md](docs/setup.md#受信用-x-アカウント) にある。
+
+### Docker で動かす
+
+公開しているイメージは `linux/amd64` 用である。
+
+1. 環境変数を `ratatoskr.env` に書く。Token を含むので、所有者だけが読めるようにする。
 
    ```bash
-   mise install
-   mise run setup
-   bun run cli env:set DISCORD_TOKEN
-   bun run cli env:set DISCORD_APPLICATION_ID
+   DISCORD_TOKEN=<Bot Token>
+   DISCORD_APPLICATION_ID=<Application ID>
    ```
 
-3. 受信用の X アカウント (捨てアカウント) の Cookie を控え、CLI で登録する。値の取り方は [docs/setup.md](docs/setup.md#受信用-x-アカウント) を参照する。
+2. 起動する。`<version>` は [最新の Release](https://github.com/AtefAndrus/ratatoskr/releases/latest) の番号に替える。
 
    ```bash
-   bun run cli receiver:add main
+   docker run -d --name ratatoskr --restart unless-stopped --stop-timeout 30 \
+     --env-file ratatoskr.env \
+     -v ratatoskr-data:/app/data \
+     ghcr.io/atefandrus/ratatoskr:v<version>
    ```
 
-4. 起動する。
+3. 受信用の X アカウントを登録する。Cookie の値は、実行した後に非表示で入力する。
 
    ```bash
-   bun dev
+   docker exec -it ratatoskr bun run src/cli.ts receiver:add main
    ```
 
-5. Bot を招待したサーバーで `/watch add account:<X アカウント名>` を実行する。
+4. Bot を招待したサーバーで `/watch add account:<X アカウント名>` を実行する。
 
-サーバーで動かすときは、Release の公開で `ghcr.io/atefandrus/ratatoskr` へ公開したコンテナイメージを使う。必要な永続ボリューム、環境変数、Docker と Kubernetes での動かし方は [docs/deployment.md](docs/deployment.md) を参照する。
+イメージの digest による固定、Kubernetes での動かし方、更新と動作確認の手順は [docs/deployment.md](docs/deployment.md) にある。
+
+### ソースから動かす
+
+[mise](https://mise.jdx.dev/) が、このリポジトリで使うバージョンの Bun をインストールする。
+
+```bash
+git clone https://github.com/AtefAndrus/ratatoskr.git
+cd ratatoskr
+mise install
+mise run setup
+bun run cli env:set DISCORD_TOKEN
+bun run cli env:set DISCORD_APPLICATION_ID
+bun run cli receiver:add main
+bun dev
+```
+
+起動したら、Docker の場合と同じく `/watch add` を実行する。
 
 ## コマンド
 
-コマンドは `Manage Server` 権限を持つメンバーがサーバー内で実行できる。
+`Manage Server` 権限を持つメンバーが、サーバーの中で実行できる。
 
 | コマンド | 説明 |
 | -------- | ---- |
-| `/watch add account:<X アカウント名かプロフィール URL> [channel:<チャンネル>] [posts/quotes/reposts/replies:<true か false>] [media:<すべて か 画像付きのみ>]` | 監視対象を追加し、投稿先チャンネルを紐づける。アカウント名は登録済みのものが候補に出るが自由入力もできる。チャンネル省略時は実行したチャンネル。登録済みの組に再実行すると、指定した項目だけを更新する |
-| `/watch remove account:<X アカウント名> [channel:<チャンネル>]` | 紐づけを削除する。アカウント名は登録済みのものから補完で選べる |
-| `/watch list` | このサーバーの監視対象、投稿先チャンネル、投稿 URL のドメイン設定を表示する |
-| `/watch domain [domain:<x.com か fixupx.com か fixvx.com>]` | 投稿 URL のドメインをサーバー単位で設定する。省略時は現在の設定を表示する |
+| `/watch add` | 監視対象の X アカウントと投稿先のチャンネルを登録する。登録済みの組では、指定した項目だけを更新する |
+| `/watch remove` | 監視対象と投稿先の組を外す |
+| `/watch list` | サーバーの監視対象、投稿先、投稿 URL のドメインを表示する |
+| `/watch domain` | 投稿 URL のドメインを `x.com`、`fixupx.com`、`fixvx.com` から選ぶ |
 
-- `/watch add` の `account` にはアカウント名のほか、プロフィールや個別投稿の URL をそのまま貼れる (`https://x.com/<アカウント名>/media?filter=photo` のようにタブやクエリが付いていてもよい)。`/watch remove` と補完はアカウント名だけを受け付ける。
-- `/watch add` は受信アカウントで対象をフォローし、投稿通知とリポスト通知を有効化してから経路を登録する。受信アカウントが複数ある場合、残りには 10 分以内に同じ設定が行き渡る。
-- 送る投稿の種別は経路ごとに通常投稿、引用、リポスト、返信の 4 つを個別に選べ、既定はすべて送る。投稿が持つ種別のどれかを許可していれば送る (返信を兼ねた引用は、返信か引用のどちらかを許可していれば届く)。Web Push の通知では通常投稿と引用を区別できないため、両者の扱いが違う経路があるときだけ内部 GraphQL で投稿 1 件を引いて種別を確定する。
-- `media:画像付きのみ` を選ぶと、その経路には画像が添付された投稿だけを送る。種別の設定とは AND で効くので、返信を切って画像付きのみにすれば、画像付きの通常投稿・引用・リポストだけが届く。対象は X に直接添付された画像で、動画、GIF、リンクのカード画像、引用元に付いた画像は含めない。リポストは元投稿の添付を、引用は引用者自身の添付を見る。
-- Web Push の通知にはメディアの情報が無いため、画像付きのみの経路がある監視対象では投稿 1 件を内部 GraphQL で引いて判定する。引けなかった投稿は送らない。多くは内部 GraphQL のポーリングが同じ投稿を拾い直して送るが、後続の取得に現れなければ届かない。
-- `/watch remove` で投稿先が無くなった対象は、投稿の取得を止める。X 側のフォローは残すので、再登録すると即座に受信を再開する。
-- `/watch domain` で `fixupx.com` などを選ぶと、そのサーバーへ送る投稿 URL のホストを x.com から置き換え、動画や複数画像の埋め込みを整形する外部サービスを経由させる。重複排除は投稿 ID で行うため、ドメインを変えても同じ投稿が二度届くことはない。
-- 追加と削除の結果は公開メッセージで返し、一覧とエラーは実行者だけに見える。
-
-受信アカウントの管理コマンドは [docs/setup.md](docs/setup.md#受信用-x-アカウント) を参照する。
+オプションの一覧と、種別やメディアで絞り込むときの細かい動きは [docs/commands.md](docs/commands.md) にある。
 
 ## 環境変数
 
@@ -92,41 +145,33 @@ X (内部 GraphQL) ◀──適応ポーリング── 受信アカウント �
 | `AUDIT_RETENTION_DAYS` | No | `120` | 失敗した観測、Web Push 通知、Discord の送信履歴、外部とのやり取りを保持する日数 |
 | `X_WEB_BEARER_TOKEN` | No | 組み込み値 | X Web クライアントの公開 Bearer |
 
-## 運用
+## ドキュメント
 
-- **デプロイ**：コンテナイメージの使い方、永続ボリューム、環境変数、Docker と Kubernetes での動かし方は [docs/deployment.md](docs/deployment.md) に記載する。
-- **コンテナイメージ**：Release の公開で `ghcr.io/atefandrus/ratatoskr` へ、Release のタグ名とコミットの完全な SHA のタグで公開する。既存タグは上書きせず、`latest` は付けない。package は初回公開時に private で作られるため、初回公開後に所有者が public へ切り替える。詳細は [docs/deployment.md](docs/deployment.md#5-ghcr-へのイメージ公開) に記載する。
-- **運用データ**：X 側の仕様変更を追えるよう、AutoPush の生フレーム、復号済みペイロード、内部 GraphQL の生応答、X との登録やフォローの応答を SQLite に保存する。生応答本文は `RAW_RETENTION_DAYS` で先に削除し、成功した観測は `RETENTION_DAYS`、失敗した観測と Web Push 通知、送信履歴、外部とのやり取りは `AUDIT_RETENTION_DAYS` まで残す。配信キュー、補完進捗、重複排除の根拠である配信 claim、プロセスの稼働記録は保持期間の整理の対象外である。
-- **管理 API**：保存したデータは HMAC 認証付きの読み取り専用 API から取得できる。エンドポイントと署名手順は [docs/admin-api.md](docs/admin-api.md) に記載する。
-
-### 制約
-
-- X の Push 登録リクエスト形式と VAPID 公開鍵は、第三者の静的解析資料と実ブラウザの挙動から得たもので、X が変更すると受信が止まる。
-- 内部 GraphQL の query ID と feature 一覧は起動時と 6 時間ごとに [fa0311/TwitterInternalAPIDocument](https://github.com/fa0311/TwitterInternalAPIDocument) から取得する。取得先が止まると前回の値を使い続ける。
-- 受信アカウントは X の利用規約上リスクを負う。専用の捨てアカウントを使う。
-- 通知タイトル (表示名) が複数の監視対象で同一だと通知主体を一意にできず、その通知は保存だけして送らない。
-- 補完できるのは X が内部 GraphQL から返す範囲に限られ、削除済みまたは閲覧不能な投稿は復元できない。
-- Discord が投稿を受理した直後から送信済み状態を保存するまでに停止した場合は、欠落を避けるため同じ投稿を再送することがある。
+| 文書 | 内容 |
+| ---- | ---- |
+| [docs/setup.md](docs/setup.md) | Discord アプリケーションの設定、受信用 X アカウントの登録と管理 |
+| [docs/commands.md](docs/commands.md) | `/watch` のオプションと絞り込みの動き |
+| [docs/deployment.md](docs/deployment.md) | Docker と Kubernetes での運用、イメージの公開、トラブルシューティング |
+| [docs/how-it-works.md](docs/how-it-works.md) | 投稿を見つけて送る仕組み、保存するデータ、制約 |
+| [docs/admin-api.md](docs/admin-api.md) | 稼働状態と保存したデータを読む管理 API |
+| [CHANGELOG.md](CHANGELOG.md) | バージョンごとの変更 |
 
 ## 開発
+
+不具合の報告と提案は [Issues](https://github.com/AtefAndrus/ratatoskr/issues) で受け付ける。
+変更は `main` から切ったブランチで行い、Pull Request を作る。
 
 ```bash
 bun run check        # format:check, lint, typecheck, test, lint:md をまとめて実行
 bun run format       # oxfmt で整形
 bun run lint:fix     # oxlint の自動修正
-bun test
+bun test             # テストだけを実行
 ```
 
-oxlint と oxfmt の版は `package.json` の devDependencies に固定し、Renovate が `oxlint-tsgolint` と合わせて 1 本の PR で上げる。
-設定ファイルの `$schema` は `node_modules` 内のスキーマを指すため、版を上げると設定の検証も追従する。
-VS Code の `oxc.oxc-vscode` 拡張はバイナリを同梱せず、`node_modules` の oxlint と oxfmt を自動検出して使う。
-
-コミット前に lefthook が `bun run check` と同じ検査を走らせる。
-main への直接コミットは lefthook が止める。
-
-リリースは `/release <version>` skill で行う。手順は [.agents/skills/release/SKILL.md](.agents/skills/release/SKILL.md) にある。
-Release の公開で GHCR へイメージが公開される。
+コミットの前に、lefthook が `bun run check` と同じ検査を実行する。
+VS Code では、`oxc.oxc-vscode` 拡張が `node_modules` の oxlint と oxfmt を見つけて使う。
+コードの規約、設計の判断、リリースの手順は [AGENTS.md](AGENTS.md) にある。
 
 ## ライセンス
 
-MIT
+[MIT](LICENSE)
