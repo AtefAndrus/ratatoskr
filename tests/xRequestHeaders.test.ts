@@ -111,13 +111,13 @@ describe("X への要求の時間切れと停止", () => {
   }> = [
     {
       name: "内部 GraphQL",
-      count: 1,
+      count: 2,
       stoppable: false,
-      send: (fetchImplementation) =>
-        graphqlClient(fetchImplementation).fetchUserTweetsAndReplies({
-          userId: "42",
-          handle: "example",
-        }),
+      send: async (fetchImplementation) => {
+        const client = graphqlClient(fetchImplementation);
+        await client.fetchUserTweetsAndReplies({ userId: "42", handle: "example" });
+        await client.fetchTweetResult("123");
+      },
     },
     {
       name: "監視対象の設定",
@@ -136,25 +136,42 @@ describe("X への要求の時間切れと停止", () => {
   ];
 
   for (const { name, count, stoppable, send } of requests) {
-    test(`${name}は、どの要求も 20 秒の時間切れで止まる`, async () => {
+    test(`${name}は、要求を送るたびに 20 秒の時間切れを作り、それで止まる`, async () => {
       const timeoutSpy = spyOn(AbortSignal, "timeout");
       try {
         for (const caller of stoppable ? [undefined, new AbortController().signal] : [undefined]) {
-          const timeout = new AbortController();
-          timeoutSpy.mockReturnValue(timeout.signal);
+          const timeouts: AbortController[] = [];
+          timeoutSpy.mockImplementation(() => {
+            const timeout = new AbortController();
+            timeouts.push(timeout);
+            return timeout.signal;
+          });
           const seen: SeenRequest[] = [];
+          const record = recordingFetch(seen);
+          const timeoutsAtSend: number[] = [];
 
-          await send(recordingFetch(seen), caller);
+          await send(
+            (async (input: string | URL | Request, init?: RequestInit) => {
+              timeoutsAtSend.push(timeouts.length);
+              return await record(input, init);
+            }) as typeof fetch,
+            caller,
+          );
+
+          // 時間切れを使い回したり先にまとめて作ったりすると、後の要求ほど短い時間で止まる。
+          expect(timeoutsAtSend).toEqual(Array.from({ length: count }, (_, index) => index + 1));
           expect(seen.map((request) => request.init.signal?.aborted)).toEqual(
             Array.from({ length: count }, () => false),
           );
-          timeout.abort();
-          expect(seen.map((request) => request.init.signal?.aborted)).toEqual(
-            Array.from({ length: count }, () => true),
-          );
+          for (const [index, timeout] of timeouts.entries()) {
+            timeout.abort();
+            expect(seen.map((request) => request.init.signal?.aborted)).toEqual(
+              Array.from({ length: count }, (_, request) => request <= index),
+            );
+          }
         }
-        expect(new Set(timeoutSpy.mock.calls.map(([milliseconds]) => milliseconds))).toEqual(
-          new Set([20_000]),
+        expect(timeoutSpy.mock.calls).toEqual(
+          Array.from({ length: count * (stoppable ? 2 : 1) }, () => [20_000]),
         );
       } finally {
         timeoutSpy.mockRestore();
