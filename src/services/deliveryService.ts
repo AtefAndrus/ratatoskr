@@ -9,9 +9,11 @@ import type { GuildSettingsRepository, LinkDomain } from "../db/repositories/gui
 import type { RouteRecord, RouteRepository } from "../db/repositories/routes";
 import { isMediaAllowed, type MediaFilter, type MediaTypes } from "../mediaFilter";
 import { isKindAllowed, type PostKind, type RouteKinds } from "../postKinds";
+import { errorText } from "../utils/errorText";
 import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
+import { createdAtFromPostId } from "../x/snowflake";
 
 const DELIVERY_RETRY_INTERVAL_MS = 30_000;
 
@@ -76,13 +78,6 @@ interface PreparedPost {
   reobserved: boolean;
   queueInputs: NewQueuedDelivery[];
   result: DeliveryResult;
-}
-
-export function xSnowflakeTimestampMs(postId: string): number | null {
-  if (!/^\d+$/.test(postId)) return null;
-  const timestamp = (BigInt(postId) >> 22n) + 1_288_834_974_657n;
-  const milliseconds = Number(timestamp);
-  return Number.isSafeInteger(milliseconds) ? milliseconds : null;
 }
 
 /** x.com の投稿 URL をサーバー設定のドメインに差し替える。x.com 以外のホストはそのまま返す。 */
@@ -312,7 +307,7 @@ export class DeliveryService {
           postUrl: queued.postUrl,
         });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorText(error);
         this.deliveries.record({
           source: queued.source,
           sourceRecordId: queued.sourceRecordId,
@@ -396,9 +391,4 @@ function dedupeByChannel(routes: RouteRecord[]): RouteRecord[] {
     if (!byChannel.has(route.channelId)) byChannel.set(route.channelId, route);
   }
   return [...byChannel.values()];
-}
-
-function createdAtFromPostId(postId: string): string | null {
-  const milliseconds = xSnowflakeTimestampMs(postId);
-  return milliseconds === null ? null : new Date(milliseconds).toISOString();
 }

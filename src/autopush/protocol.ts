@@ -1,3 +1,5 @@
+import { isObject } from "../utils/isObject";
+
 export const AUTOPUSH_URL = "wss://push.services.mozilla.com/";
 
 // XのWebクライアントが2026-09-02時点で利用している値として、実ブラウザで再検証する。
@@ -32,7 +34,9 @@ export function registerMessage(channelId: string): string {
   return JSON.stringify({ messageType: "register", channelID: channelId, key: X_VAPID_PUBLIC_KEY });
 }
 
-export function ackMessage(channelId: string, version: string, code: 100 | 101 | 102): string {
+export type NotificationAckCode = 100 | 101 | 102;
+
+export function ackMessage(channelId: string, version: string, code: NotificationAckCode): string {
   return JSON.stringify({
     messageType: "ack",
     updates: [{ channelID: channelId, version, code }],
@@ -84,10 +88,6 @@ export function parseServerMessage(rawText: string): AutopushServerMessage | nul
     };
   }
   return { messageType: "unknown", raw: value };
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 function stringRecord(value: unknown): Record<string, string> | null {

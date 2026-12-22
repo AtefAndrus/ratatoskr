@@ -10,7 +10,7 @@ import type { ProcessRunRepository } from "../db/repositories/processRuns";
 import type { ReceiverRepository } from "../db/repositories/receivers";
 import type { RouteRepository } from "../db/repositories/routes";
 import type { TargetRepository } from "../db/repositories/targets";
-import { xSnowflakeTimestampMs } from "../services/deliveryService";
+import { xSnowflakeTimestampMs } from "../x/snowflake";
 
 export interface AdminReadRepositories {
   receivers: ReceiverRepository;

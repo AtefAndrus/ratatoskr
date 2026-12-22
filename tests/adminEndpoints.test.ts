@@ -12,9 +12,9 @@ import {
   type AdminReadRequest,
 } from "../src/http/adminReads";
 import { hmacSha256Hex } from "../src/http/hmac";
-import { xSnowflakeTimestampMs } from "../src/services/deliveryService";
 import { clearRecentLogs, logger } from "../src/utils/logger";
 import { generateClientTransactionId } from "../src/x/clientTransactionId";
+import { xSnowflakeTimestampMs } from "../src/x/snowflake";
 import {
   addReceiver,
   addTarget,

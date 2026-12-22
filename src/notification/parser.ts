@@ -1,3 +1,5 @@
+import { errorText } from "../utils/errorText";
+
 export const PARSER_VERSION = "poc-3-target-attribution";
 
 export interface ParsedXNotification {
@@ -24,7 +26,7 @@ export function parseXNotification(text: string): ParsedXNotification {
       notificationPostId: null,
       notificationTitle: null,
       payload: text,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
     };
   }
 

@@ -1,3 +1,5 @@
+import { errorText } from "../utils/errorText";
+import { isObject } from "../utils/isObject";
 import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import {
@@ -197,7 +199,7 @@ export class XInternalGraphqlClient {
         hasUnknownEntries = page.hasUnknownEntries;
         parsedBottomCursor = page.bottomCursor;
       } catch (failure) {
-        parseError = errorMessage(failure);
+        parseError = errorText(failure);
       }
     }
     return {
@@ -231,7 +233,7 @@ export class XInternalGraphqlClient {
         post = extractTweetResult(JSON.parse(response.responseText));
         if (post === null) parseError = "応答に投稿が含まれていません";
       } catch (failure) {
-        parseError = errorMessage(failure);
+        parseError = errorText(failure);
       }
     }
     return { ...response, parseError, post };
@@ -281,7 +283,7 @@ export class XInternalGraphqlClient {
       rateLimitResetAt = parseResetHeader(response.headers.get("x-rate-limit-reset"));
       if (!response.ok) error = `X内部GraphQL APIがHTTP ${response.status}を返しました`;
     } catch (requestFailure) {
-      error = errorMessage(requestFailure);
+      error = errorText(requestFailure);
     }
     return {
       fetchedAt,
@@ -661,7 +663,7 @@ async function fetchSource(
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return responseText;
   } catch (failure) {
-    error = errorMessage(failure);
+    error = errorText(failure);
     throw failure;
   } finally {
     recordExchange({
@@ -710,12 +712,4 @@ function parseXDate(value: unknown): string | null {
 
 function readFirstString(...values: unknown[]): string | null {
   return values.find((value): value is string => typeof value === "string") ?? null;
-}
-
-function errorMessage(value: unknown): string {
-  return value instanceof Error ? value.message : String(value);
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
