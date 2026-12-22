@@ -7,7 +7,6 @@ export interface ParsedXNotification {
   authorHandle: string | null;
   notificationPostId: string | null;
   notificationTitle: string | null;
-  targetHandle: string | null;
   payload: unknown;
   error: string | null;
 }
@@ -24,7 +23,6 @@ export function parseXNotification(text: string): ParsedXNotification {
       authorHandle: null,
       notificationPostId: null,
       notificationTitle: null,
-      targetHandle: null,
       payload: text,
       error: error instanceof Error ? error.message : String(error),
     };
@@ -49,7 +47,6 @@ export function parseXNotification(text: string): ParsedXNotification {
     ...reference,
     notificationPostId,
     notificationTitle,
-    targetHandle: null,
     payload,
     error: null,
   };
@@ -63,7 +60,6 @@ function emptyResult(kind: "other", payload: unknown): ParsedXNotification {
     authorHandle: null,
     notificationPostId: null,
     notificationTitle: null,
-    targetHandle: null,
     payload,
     error: null,
   };

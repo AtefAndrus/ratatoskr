@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { BacklogRepository } from "../src/db/repositories/backlog";
-import type { NewTargetPost } from "../src/db/repositories/internalGraphql";
+import type { StoredTargetPost } from "../src/db/repositories/internalGraphql";
 import {
   deliverNewInternalPosts,
   InternalPollCollector,
@@ -487,12 +487,11 @@ function createPost(
   referencedPostIds: string[] = [],
   referencedAuthorHandle: string | null = null,
   mediaTypes: string[] | null = [],
-): NewTargetPost {
+): StoredTargetPost {
   return {
     id,
     postId,
     createdAt,
-    authorHandle: "example",
     typesJson: JSON.stringify(types),
     referencedPostIdsJson: JSON.stringify(referencedPostIds),
     referencedAuthorHandle,

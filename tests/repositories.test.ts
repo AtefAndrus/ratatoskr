@@ -203,14 +203,14 @@ describe("observations と保持期間", () => {
         postCount: 1,
         targetPostCount: 1,
         newPostCount: 1,
-        newTargetPosts: [{ postId: "100" }],
+        targetPosts: [{ postId: "100", isNew: true }],
       });
       expect(
         context.observations.recordObservation(
           { ...observation, fetchedAt: "2026-09-03T00:01:00.000Z" },
           posts,
         ),
-      ).toMatchObject({ newPostCount: 0, newTargetPosts: [] });
+      ).toMatchObject({ newPostCount: 0, targetPosts: [{ postId: "100", isNew: false }] });
       // 初出の観測だけが生 JSON を持ち、同じ投稿を再取得した観測は持たない
       expect(context.observations.listPostsForObservation(1)[0]).toMatchObject({
         isNew: 1,

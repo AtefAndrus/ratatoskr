@@ -197,10 +197,10 @@ describe("DeliveryService", () => {
       shouldFail = false;
       const listReadyIds = context.deliveries.listReadyIds.bind(context.deliveries);
       let calls = 0;
-      context.deliveries.listReadyIds = (includeFailed?: boolean) => {
+      context.deliveries.listReadyIds = () => {
         calls += 1;
         if (calls === 1) throw new Error("database is locked");
-        return listReadyIds(includeFailed);
+        return listReadyIds();
       };
 
       await service.run(controller.signal, 0);

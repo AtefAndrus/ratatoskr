@@ -324,10 +324,6 @@ export async function loadInternalGraphqlConfiguration(
   return { operations, pairs: parseTransactionPairs(JSON.parse(transactionPairs)) };
 }
 
-export function extractTimelinePosts(payload: unknown): InternalTimelinePost[] {
-  return extractTimelinePage(payload).posts;
-}
-
 export interface InternalTimelinePage {
   posts: InternalTimelinePost[];
   regularPostIds: string[];
