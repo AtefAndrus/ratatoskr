@@ -1,4 +1,4 @@
-import type { InternalPostType } from "./x/internalGraphql";
+import type { InternalPostType } from "./x/internalPosts";
 
 /** 経路ごとに送るかどうかを選べる投稿の種別。 */
 export type PostKind = "posts" | "quotes" | "reposts" | "replies";

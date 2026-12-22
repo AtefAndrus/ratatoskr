@@ -12,7 +12,6 @@ import {
   type AdminReadRequest,
 } from "../src/http/adminReads";
 import { hmacSha256Hex } from "../src/http/hmac";
-import { xSnowflakeTimestampMs } from "../src/services/deliveryService";
 import { clearRecentLogs, logger } from "../src/utils/logger";
 import { generateClientTransactionId } from "../src/x/clientTransactionId";
 import {
@@ -445,7 +444,9 @@ describe("admin endpoints", () => {
       });
 
       const receivers = await router(await signedRequest(`${base}/admin/receivers`));
-      expect(JSON.stringify(await receivers.json())).not.toContain("csrf");
+      const receiversBody = await receivers.text();
+      expect(JSON.parse(receiversBody)).toMatchObject({ receivers: [{ label: "receiver-a" }] });
+      expect(receiversBody).not.toContain("csrf");
 
       expect((await router(await signedRequest(`${base}/admin/observations?limit=0`))).status).toBe(
         400,
@@ -487,7 +488,8 @@ describe("admin endpoints", () => {
       }).route;
       context.routes.add({ targetId: other, guildId: "g", channelId: "c3" });
       const originalId = recentPostId(-60_000);
-      const repostId = recentPostId();
+      const postedAtMs = Date.now();
+      const repostId = String(BigInt(postedAtMs - 1_288_834_974_657) << 22n);
       const frameId = context.notifications.insertFrame({
         receiverId: receiver,
         receivedAt: "2026-10-17T00:00:00.000Z",
@@ -575,9 +577,7 @@ describe("admin endpoints", () => {
         routes: Array<{ channelId: string; queue: unknown[] }>;
       };
       expect(body.postIds.map((entry) => entry.postId)).toEqual([originalId, repostId]);
-      expect(body.postIds[1]?.postedAt).toBe(
-        new Date(xSnowflakeTimestampMs(repostId) ?? 0).toISOString(),
-      );
+      expect(body.postIds[1]?.postedAt).toBe(new Date(postedAtMs).toISOString());
       expect(body.notifications).toHaveLength(1);
       expect(body.observations).toMatchObject({
         count: 2,

@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { kindsFromTypesJson } from "../src/postKinds";
 import { DeliveryService } from "../src/services/deliveryService";
 import { WatchService } from "../src/services/watchService";
-import { extractTweetResult } from "../src/x/internalGraphql";
+import { extractTweetResult } from "../src/x/internalPosts";
 import {
   addReceiver,
   addTarget,
@@ -129,6 +129,14 @@ describe("投稿種別のフィルタ", () => {
         channelId: "no-posts",
         kinds: { posts: false },
       });
+      const sameTarget = addTarget(context, { handle: "same" });
+      context.routes.add({ targetId: sameTarget, guildId: "g", channelId: "both" });
+      context.routes.add({
+        targetId: sameTarget,
+        guildId: "g",
+        channelId: "neither",
+        kinds: { posts: false, quotes: false },
+      });
       const sender = createRecordingSender();
       const service = new DeliveryService(context.routes, context.deliveries, sender);
       let resolutions = 0;
@@ -136,6 +144,20 @@ describe("投稿種別のフィルタ", () => {
         resolutions += 1;
         return ["quotes"];
       };
+
+      expect(
+        await service.deliver({
+          source: "webpush",
+          sourceRecordId: 3,
+          targetId: sameTarget,
+          postId: "3",
+          postUrl: "same",
+          kinds: resolve,
+          mediaTypes: [],
+        }),
+      ).toEqual({ sent: 1, failed: 0, skipped: 0, filtered: 1 });
+      expect(resolutions).toBe(0);
+      expect(sender.sent.splice(0)).toEqual(["both:same"]);
 
       expect(
         await service.deliver({
@@ -158,10 +180,14 @@ describe("投稿種別のフィルタ", () => {
           targetId: target,
           postId: "2",
           postUrl: "unknown",
-          kinds: failingResolver,
+          kinds: async () => {
+            resolutions += 1;
+            return await failingResolver();
+          },
           mediaTypes: [],
         }),
       ).toEqual({ sent: 3, failed: 0, skipped: 0, filtered: 0 });
+      expect(resolutions).toBe(2);
     } finally {
       context.db.close();
     }

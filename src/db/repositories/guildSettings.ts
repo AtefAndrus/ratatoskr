@@ -1,16 +1,10 @@
 import type { Database } from "bun:sqlite";
 
-/** 投稿 URL のホストとして使えるドメイン。x.com 以外は埋め込みを整形する外部サービス。 */
-export const LINK_DOMAINS = ["x.com", "fixupx.com", "fixvx.com"] as const;
-export type LinkDomain = (typeof LINK_DOMAINS)[number];
+import { isLinkDomain, type LinkDomain } from "../../linkDomain";
 
 export interface GuildSettings {
   guildId: string;
   linkDomain: LinkDomain;
-}
-
-export function isLinkDomain(value: string): value is LinkDomain {
-  return (LINK_DOMAINS as readonly string[]).includes(value);
 }
 
 export class GuildSettingsRepository {

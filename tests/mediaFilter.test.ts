@@ -12,12 +12,11 @@ import { PostLookupCache } from "../src/services/postLookupCache";
 import { decodeBase64url } from "../src/utils/base64url";
 import type { WebPushKeys } from "../src/webpush/keys";
 import type {
-  InternalPostType,
   InternalTimelineFetchResult,
   InternalTweetLookupResult,
   XInternalGraphqlClient,
 } from "../src/x/internalGraphql";
-import { classifyTweetResult } from "../src/x/internalGraphql";
+import { classifyTweetResult, type InternalPostType } from "../src/x/internalPosts";
 import {
   addReceiver,
   addTarget,

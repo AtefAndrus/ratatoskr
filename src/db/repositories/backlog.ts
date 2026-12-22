@@ -50,6 +50,42 @@ const SELECT_PROGRESS = `
   JOIN watch_targets AS targets ON targets.id = progress.target_id
 `;
 
+/** 補完で取得した 1 ページ。 */
+interface BacklogPage {
+  requestedCursor: string;
+  bottomCursor: string | null;
+  regularPostIds: readonly string[];
+  /** 固定投稿以外の投稿枠の投稿時刻 (Snowflake から復元)。復元できない枠は null。 */
+  unpinnedPostTimesMs: ReadonlyArray<number | null>;
+  hasUnknownEntries: boolean;
+}
+
+/** 補完を続けるなら "page_saved"、終えるならその理由を返す。上の条件ほど優先する。 */
+function classifyBacklogPage(progress: BacklogProgress, page: BacklogPage): string {
+  const known = new Set(progress.knownPostIds);
+  if (page.regularPostIds.filter((postId) => known.has(postId)).length >= 3) {
+    return "known_posts_overlap";
+  }
+  if (page.bottomCursor === null) return "bottom_cursor_missing";
+  if (
+    page.bottomCursor === page.requestedCursor ||
+    progress.seenCursors.includes(page.bottomCursor)
+  ) {
+    return "cursor_cycle";
+  }
+  // 履歴の末尾で X は固定投稿だけのページと、数値を 1 ずつ変えた Bottom カーソルを返し続ける。
+  // カーソルの一致では循環を検出できないため、ページの中身で終端を判定する。
+  // 判別できないエントリがあれば末尾とも古いとも決めない。停止中の投稿かもしれないため。
+  if (!page.hasUnknownEntries) {
+    if (page.unpinnedPostTimesMs.length === 0) return "timeline_exhausted";
+    const notBeforeMs = new Date(progress.notBefore).getTime();
+    if (page.unpinnedPostTimesMs.every((timeMs) => timeMs !== null && timeMs < notBeforeMs)) {
+      return "not_before_reached";
+    }
+  }
+  return progress.pagesFetched + 1 >= BACKLOG_PAGE_LIMIT ? "page_limit_reached" : "page_saved";
+}
+
 export class BacklogRepository {
   private readonly startupInitialization = new Map<number, "awaiting_latest" | "complete">();
 
@@ -220,17 +256,7 @@ export class BacklogRepository {
     })();
   }
 
-  savePage(input: {
-    targetId: number;
-    receiverId: number;
-    requestedCursor: string;
-    bottomCursor: string | null;
-    regularPostIds: readonly string[];
-    /** 固定投稿以外の投稿枠の投稿時刻 (Snowflake から復元)。復元できない枠は null。 */
-    unpinnedPostTimesMs: ReadonlyArray<number | null>;
-    hasUnknownEntries: boolean;
-    now: string;
-  }): void {
+  savePage(input: BacklogPage & { targetId: number; receiverId: number; now: string }): void {
     const progress = this.get(input.targetId);
     // リース所有者だけで絞ると、期限切れ後に同じカーソルを保存した先行取得の進捗を捨ててしまう。
     if (
@@ -240,36 +266,7 @@ export class BacklogRepository {
     ) {
       return;
     }
-    const known = new Set(progress.knownPostIds);
-    const overlap = input.regularPostIds.filter((postId) => known.has(postId)).length;
-    const seen = new Set(progress.seenCursors);
-    seen.add(input.requestedCursor);
-    const cursorCycle =
-      input.bottomCursor !== null &&
-      (input.bottomCursor === input.requestedCursor || seen.has(input.bottomCursor));
-    // 履歴の末尾で X は固定投稿だけのページと、数値を 1 ずつ変えた Bottom カーソルを返し続ける。
-    // カーソルの一致では循環を検出できないため、ページの中身で終端を判定する。
-    // 判別できないエントリがあれば末尾とも古いとも決めない。停止中の投稿かもしれないため。
-    const timelineExhausted = !input.hasUnknownEntries && input.unpinnedPostTimesMs.length === 0;
-    const notBeforeMs = new Date(progress.notBefore).getTime();
-    const notBeforeReached =
-      !input.hasUnknownEntries &&
-      input.unpinnedPostTimesMs.length > 0 &&
-      input.unpinnedPostTimesMs.every((timeMs) => timeMs !== null && timeMs < notBeforeMs);
-    const reason =
-      overlap >= 3
-        ? "known_posts_overlap"
-        : input.bottomCursor === null
-          ? "bottom_cursor_missing"
-          : cursorCycle
-            ? "cursor_cycle"
-            : timelineExhausted
-              ? "timeline_exhausted"
-              : notBeforeReached
-                ? "not_before_reached"
-                : progress.pagesFetched + 1 >= BACKLOG_PAGE_LIMIT
-                  ? "page_limit_reached"
-                  : "page_saved";
+    const reason = classifyBacklogPage(progress, input);
     const complete = reason !== "page_saved";
     this.db
       .query(
@@ -284,7 +281,9 @@ export class BacklogRepository {
         requestedCursor: input.requestedCursor,
         nextCursor: complete ? null : input.bottomCursor,
         state: complete ? "complete" : "pending",
-        seenCursorsJson: JSON.stringify([...seen]),
+        seenCursorsJson: JSON.stringify([
+          ...new Set([...progress.seenCursors, input.requestedCursor]),
+        ]),
         reason,
         now: input.now,
       });

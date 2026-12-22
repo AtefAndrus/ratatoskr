@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { AutopushUaidChangedError, listenAutopush, registerAutopush } from "../autopush/client";
+import { AutopushUaidChangedError, listenAutopush } from "../autopush/client";
 import type { AdminAlertSender } from "../bot/alertSender";
 import type { BacklogRepository } from "../db/repositories/backlog";
 import type { ExchangeRepository } from "../db/repositories/exchanges";
@@ -11,14 +11,13 @@ import type { ReceiverRecord, ReceiverRepository } from "../db/repositories/rece
 import type { TargetRepository } from "../db/repositories/targets";
 import { InternalPollCollector, type InternalPollStatus } from "../pipeline/internalPollCollector";
 import { WebPushPipeline } from "../pipeline/webpushPipeline";
+import { errorText } from "../utils/errorText";
 import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
 import { waitFor } from "../utils/waitFor";
-import { generateWebPushKeys } from "../webpush/keys";
-import type { InternalGraphqlConfigurationProvider } from "../x/internalGraphql";
 import { XInternalGraphqlClient } from "../x/internalGraphql";
-import { registerXPushSubscription, XPushRegistrationError } from "../x/pushRegistration";
+import type { InternalGraphqlConfigurationProvider } from "../x/internalGraphqlConfiguration";
 import { configureTargetNotifications } from "../x/targetNotifications";
 import {
   type AuthAlert,
@@ -30,6 +29,7 @@ import {
 import type { DeliveryService } from "./deliveryService";
 import { selectPollTargets } from "./pollAssignment";
 import { PostLookupCache } from "./postLookupCache";
+import { ensurePushSubscription } from "./pushSubscription";
 
 const RECEIVER_SYNC_INTERVAL_MS = 60_000;
 const TARGET_RECONCILE_INTERVAL_MS = 10 * 60_000;
@@ -139,22 +139,22 @@ export class ReceiverSupervisor {
     const result = await configureTargetNotifications(
       receiver.credentials,
       handle,
+      (exchange) => {
+        this.deps.exchanges.record({
+          source: "x_target_notifications",
+          receiverId: receiver.id,
+          occurredAt: exchange.occurredAt,
+          method: exchange.method,
+          url: exchange.url,
+          requestSummaryJson: JSON.stringify({ receiver: receiver.label, handle }),
+          responseStatus: exchange.status,
+          responseText: exchange.responseText,
+          error: exchange.error,
+        });
+      },
       undefined,
       signal,
     );
-    for (const exchange of result.exchanges) {
-      this.deps.exchanges.record({
-        source: "x_target_notifications",
-        receiverId: receiver.id,
-        occurredAt: exchange.occurredAt,
-        method: exchange.method,
-        url: exchange.url,
-        requestSummaryJson: JSON.stringify({ receiver: receiver.label, handle }),
-        responseStatus: exchange.status,
-        responseText: exchange.responseText,
-        error: null,
-      });
-    }
     return result.after;
   }
 
@@ -223,15 +223,15 @@ export class ReceiverSupervisor {
     return created;
   }
 
+  private requestSync(): void {
+    wakeAll(this.syncWaiters);
+  }
+
   /**
    * 停止を指示し、ループが本当に終わってから running から外す。
    * 外してすぐ立て直すと、signal を受け取らない X への要求が古い認証情報のまま新しいループと重なり、
    * 終了時の待ち合わせからも漏れる。
    */
-  private requestSync(): void {
-    wakeAll(this.syncWaiters);
-  }
-
   private retire(entry: RunningReceiver): void {
     entry.retiring = true;
     entry.controller.abort();
@@ -325,7 +325,10 @@ export class ReceiverSupervisor {
       let receiver = this.deps.receivers.getById(receiverId);
       if (receiver === null || !receiver.enabled) return;
       try {
-        const provisioned = await this.ensurePushSubscription(receiver, false, signal);
+        const provisioned = await ensurePushSubscription(this.deps, receiver, {
+          renew: false,
+          signal,
+        });
         receiver = provisioned.receiver;
         entry.status.pushRegisteredAt = receiver.push?.registeredAt ?? null;
         entry.status.lastError = null;
@@ -333,7 +336,7 @@ export class ReceiverSupervisor {
           this.recordAuthOutcome(entry, "ok");
         }
       } catch (error) {
-        entry.status.lastError = error instanceof Error ? error.message : String(error);
+        entry.status.lastError = errorText(error);
         logger.error("Receiver provisioning failed; retrying later", {
           receiver: receiver.label,
           error,
@@ -388,73 +391,6 @@ export class ReceiverSupervisor {
     }
   }
 
-  /**
-   * `authVerified` は X へ登録要求を出して通った場合だけ立つ。
-   * 既に登録済みで X を呼ばなかった回まで認証の成功に数えると、切れた資格情報が回復扱いになる。
-   */
-  private async ensurePushSubscription(
-    receiver: ReceiverRecord,
-    force: boolean,
-    signal?: AbortSignal,
-  ): Promise<{ receiver: ReceiverRecord; authVerified: boolean }> {
-    let current = receiver;
-    let authVerified = false;
-    if (current.push === null || force) {
-      const keys = await generateWebPushKeys();
-      const session = await registerAutopush();
-      this.deps.receivers.savePushSubscription(current.id, session, keys);
-      current = this.deps.receivers.getById(current.id)!;
-      logger.info("AutoPush subscription created", { receiver: current.label });
-    }
-    if (current.push!.registeredAt === null) {
-      await this.registerWithX(current, signal);
-      authVerified = true;
-      current = this.deps.receivers.getById(current.id)!;
-      logger.info("Web Push subscription registered with X", { receiver: current.label });
-    }
-    return { receiver: current, authVerified };
-  }
-
-  private async registerWithX(receiver: ReceiverRecord, signal?: AbortSignal): Promise<void> {
-    const push = receiver.push!;
-    const summary = JSON.stringify({ receiver: receiver.label, secrets: "redacted" });
-    try {
-      const result = await registerXPushSubscription(
-        receiver.credentials,
-        push.session,
-        push.keys,
-        undefined,
-        signal,
-      );
-      this.deps.exchanges.record({
-        source: "x_push_registration",
-        receiverId: receiver.id,
-        occurredAt: result.requestedAt,
-        method: "POST",
-        url: "https://x.com/i/api/1.1/notifications/settings/login.json",
-        requestSummaryJson: summary,
-        responseStatus: result.status,
-        responseText: result.responseText,
-        error: null,
-      });
-      this.deps.receivers.markPushRegistered(receiver.id, result.requestedAt);
-    } catch (error) {
-      const result = error instanceof XPushRegistrationError ? error.result : null;
-      this.deps.exchanges.record({
-        source: "x_push_registration",
-        receiverId: receiver.id,
-        occurredAt: result?.requestedAt ?? new Date().toISOString(),
-        method: "POST",
-        url: "https://x.com/i/api/1.1/notifications/settings/login.json",
-        requestSummaryJson: summary,
-        responseStatus: result?.status ?? null,
-        responseText: result?.responseText ?? null,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      throw error;
-    }
-  }
-
   private async runAutopushLoop(receiverId: number, entry: RunningReceiver): Promise<void> {
     const signal = entry.controller.signal;
     const initial = this.deps.receivers.getById(receiverId);
@@ -494,16 +430,16 @@ export class ReceiverSupervisor {
         if (error instanceof AutopushUaidChangedError) {
           logger.warn("AutoPush UAID changed; re-registering", { receiver: receiver.label });
           try {
-            const reprovisioned = await this.ensurePushSubscription(receiver, true, signal);
+            const reprovisioned = await ensurePushSubscription(this.deps, receiver, {
+              renew: true,
+              signal,
+            });
             entry.status.pushRegisteredAt = new Date().toISOString();
             if (reprovisioned.authVerified) {
               this.recordAuthOutcome(entry, "ok");
             }
           } catch (registrationError) {
-            entry.status.lastError =
-              registrationError instanceof Error
-                ? registrationError.message
-                : String(registrationError);
+            entry.status.lastError = errorText(registrationError);
             logger.error("Re-registration failed", {
               receiver: receiver.label,
               error: registrationError,
@@ -514,7 +450,7 @@ export class ReceiverSupervisor {
           continue;
         }
         metrics.increment("autopush.disconnections");
-        entry.status.lastError = error instanceof Error ? error.message : String(error);
+        entry.status.lastError = errorText(error);
         logger.warn("AutoPush disconnected", {
           receiver: receiver.label,
           retryMs: reconnectDelay,

@@ -1,10 +1,12 @@
 import { parseHandleInput } from "../db/handle";
-import type { GuildSettingsRepository, LinkDomain } from "../db/repositories/guildSettings";
+import type { GuildSettingsRepository } from "../db/repositories/guildSettings";
 import type { ReceiverRepository } from "../db/repositories/receivers";
 import type { RouteRecord, RouteRepository, RouteWithTarget } from "../db/repositories/routes";
 import type { TargetRecord, TargetRepository } from "../db/repositories/targets";
+import type { LinkDomain } from "../linkDomain";
 import type { MediaFilter } from "../mediaFilter";
 import type { RouteKinds } from "../postKinds";
+import { errorText } from "../utils/errorText";
 import { logger } from "../utils/logger";
 import type { ReceiverSupervisor } from "./receiverSupervisor";
 
@@ -88,7 +90,7 @@ export class WatchService {
         });
       }
     }
-    const message = lastError instanceof Error ? lastError.message : String(lastError);
+    const message = errorText(lastError);
     throw new WatchServiceError(`X 側の設定に失敗しました: ${message}`);
   }
 

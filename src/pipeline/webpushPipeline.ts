@@ -1,4 +1,4 @@
-import type { AutopushNotification } from "../autopush/protocol";
+import type { AutopushNotification, NotificationAckCode } from "../autopush/protocol";
 import type { NotificationRepository } from "../db/repositories/notifications";
 import type { TargetRepository } from "../db/repositories/targets";
 import type { MediaTypes } from "../mediaFilter";
@@ -9,14 +9,13 @@ import type {
   MediaTypesSource,
   PostKindsSource,
 } from "../services/deliveryService";
-import { xSnowflakeTimestampMs } from "../services/deliveryService";
 import { decodeBase64url } from "../utils/base64url";
+import { errorText } from "../utils/errorText";
 import { metrics } from "../utils/metrics";
 import { decryptAes128Gcm, decryptAesGcm } from "../webpush/decrypt";
 import type { WebPushKeys } from "../webpush/keys";
-import type { InternalPostType } from "../x/internalGraphql";
-
-export type AckCode = 100 | 101 | 102;
+import type { InternalPostType } from "../x/internalPosts";
+import { createdAtFromPostId } from "../x/snowflake";
 
 export interface WebPushPipelineDependencies {
   notifications: NotificationRepository;
@@ -58,7 +57,7 @@ export class WebPushPipeline {
     notification: AutopushNotification;
     keys: WebPushKeys;
     receivedAt?: string;
-  }): Promise<AckCode> {
+  }): Promise<NotificationAckCode> {
     const receivedAt = input.receivedAt ?? new Date().toISOString();
     metrics.increment("webpush.frames");
     const frameId = this.deps.notifications.insertFrame({
@@ -85,7 +84,7 @@ export class WebPushPipeline {
     data: string | null;
     headers: Record<string, string> | null;
     keys: WebPushKeys;
-  }): Promise<AckCode> {
+  }): Promise<NotificationAckCode> {
     const base = {
       frameId: input.frameId,
       parsedAt: new Date().toISOString(),
@@ -123,7 +122,7 @@ export class WebPushPipeline {
       this.deps.notifications.insertParsed({
         ...base,
         notificationKind: "malformed",
-        parseError: error instanceof Error ? error.message : String(error),
+        parseError: errorText(error),
       });
       return 101;
     }
@@ -206,11 +205,6 @@ class SharedLookup {
     this.pending ??= this.load();
     return this.pending;
   }
-}
-
-function createdAtFromPostId(postId: string): string | null {
-  const milliseconds = xSnowflakeTimestampMs(postId);
-  return milliseconds === null ? null : new Date(milliseconds).toISOString();
 }
 
 function readAesGcmParameters(headers: Record<string, string> | null): {
