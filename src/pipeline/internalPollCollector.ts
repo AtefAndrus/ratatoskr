@@ -13,7 +13,11 @@ import { errorText } from "../utils/errorText";
 import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
-import { AdaptivePollScheduler, type PollCompletion } from "../x/adaptivePollScheduler";
+import {
+  AdaptivePollScheduler,
+  type PollCompletion,
+  type RateLimitSnapshot,
+} from "../x/adaptivePollScheduler";
 import type { InternalTimelineFetchResult, XInternalGraphqlClient } from "../x/internalGraphql";
 import type { InternalTimelinePost } from "../x/internalPosts";
 import { xSnowflakeTimestampMs } from "../x/snowflake";
@@ -418,9 +422,7 @@ function completionFromSummary(summary: InternalPollSummary): PollCompletion {
   };
 }
 
-function readRateLimit(
-  summary: InternalPollSummary,
-): { remaining: number; resetAtMs: number } | undefined {
+function readRateLimit(summary: InternalPollSummary): RateLimitSnapshot | undefined {
   if (summary.rateLimitRemaining === null || summary.rateLimitResetAt === null) return undefined;
   const resetAtMs = new Date(summary.rateLimitResetAt).getTime();
   if (!Number.isFinite(resetAtMs)) return undefined;

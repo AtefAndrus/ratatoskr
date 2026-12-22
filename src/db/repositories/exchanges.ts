@@ -2,8 +2,15 @@ import type { Database } from "bun:sqlite";
 
 import { recentPageSql, type TimePage } from "./recentPage";
 
+export type ExchangeSource =
+  | "x_push_registration"
+  | "x_target_notifications"
+  | "x_tweet_lookup"
+  | "x_internal_api_document"
+  | "x_transaction_pairs";
+
 export interface NewExchange {
-  source: string;
+  source: ExchangeSource;
   receiverId: number | null;
   occurredAt: string;
   method: string;
@@ -14,8 +21,9 @@ export interface NewExchange {
   error: string | null;
 }
 
-export interface ExchangeView extends NewExchange {
+export interface ExchangeView extends Omit<NewExchange, "source"> {
   id: number;
+  source: string;
 }
 
 /** X や参照データ取得元との HTTP やり取りを、レスポンス本文ごと保存する。API 仕様変更の調査用。 */

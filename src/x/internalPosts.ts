@@ -1,3 +1,4 @@
+import type { MediaTypes } from "../mediaFilter";
 import { isObject } from "../utils/isObject";
 
 export type InternalPostType = "original" | "reply" | "quote" | "repost";
@@ -17,7 +18,7 @@ export interface InternalTimelinePost {
    * 添付メディアの種別 (photo / video / animated_gif)。
    * 添付が無ければ空配列で、判定材料が読めなければ null。
    */
-  mediaTypes: readonly string[] | null;
+  mediaTypes: MediaTypes;
   rawResult: unknown;
 }
 
