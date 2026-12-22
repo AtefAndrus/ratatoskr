@@ -73,14 +73,13 @@ export class AdaptivePollScheduler {
     validateOptions(this.options);
     this.requestSpacingMs = this.options.minimumRequestSpacingMs;
 
-    const normalizedTargets = [...new Set(targets.map(normalizeTarget))];
+    const uniqueTargets = [...new Set(targets)];
     const roundMs = Math.max(
       this.options.activeIntervalMs,
-      normalizedTargets.length * this.options.minimumRequestSpacingMs,
+      uniqueTargets.length * this.options.minimumRequestSpacingMs,
     );
-    const initialSpacingMs =
-      normalizedTargets.length === 0 ? 0 : roundMs / normalizedTargets.length;
-    normalizedTargets.forEach((target, index) => {
+    const initialSpacingMs = uniqueTargets.length === 0 ? 0 : roundMs / uniqueTargets.length;
+    uniqueTargets.forEach((target, index) => {
       this.targets.set(target, {
         target,
         nextDueAtMs: startedAtMs + Math.floor(index * initialSpacingMs),
@@ -92,10 +91,9 @@ export class AdaptivePollScheduler {
   }
 
   addTarget(target: string, nowMs = Date.now()): void {
-    const normalized = normalizeTarget(target);
-    if (this.targets.has(normalized)) return;
-    this.targets.set(normalized, {
-      target: normalized,
+    if (this.targets.has(target)) return;
+    this.targets.set(target, {
+      target,
       nextDueAtMs: Math.max(nowMs, this.nextRequestAtMs),
       quietStreak: 0,
       failureStreak: 0,
@@ -104,7 +102,7 @@ export class AdaptivePollScheduler {
   }
 
   removeTarget(target: string): boolean {
-    return this.targets.delete(normalizeTarget(target));
+    return this.targets.delete(target);
   }
 
   next(nowMs = Date.now()): ScheduledPoll | null {
@@ -125,9 +123,8 @@ export class AdaptivePollScheduler {
   }
 
   complete(target: string, completion: PollCompletion, completedAtMs = Date.now()): void {
-    const normalized = normalizeTarget(target);
-    const state = this.targets.get(normalized);
-    if (state === undefined) throw new Error(`未登録の監視対象です: ${normalized}`);
+    const state = this.targets.get(target);
+    if (state === undefined) throw new Error(`未登録の監視対象です: ${target}`);
 
     if (completion.rateLimit !== undefined) {
       this.applyRateLimit(completion.rateLimit, completedAtMs);
@@ -208,14 +205,6 @@ export class AdaptivePollScheduler {
 
 function pickInterval(intervals: readonly number[], index: number): number {
   return intervals[Math.min(index, intervals.length - 1)]!;
-}
-
-function normalizeTarget(value: string): string {
-  const normalized = value.trim().replace(/^@/, "").toLowerCase();
-  if (!/^[a-z0-9_]{1,15}$/.test(normalized)) {
-    throw new Error(`不正なXアカウント名です: ${value}`);
-  }
-  return normalized;
 }
 
 function validateOptions(options: typeof DEFAULT_OPTIONS & { random: () => number }): void {

@@ -81,8 +81,10 @@ describe("targets", () => {
         displayName: "New",
       });
       expect(renamed.id).toBe(first.id);
-      expect(context.targets.findByHandle("old_name")).toBeNull();
-      expect(context.targets.findByHandle("@New_Name")?.displayName).toBe("New");
+      expect(context.targets.getByUserId("42")).toMatchObject({
+        handle: "new_name",
+        displayName: "New",
+      });
 
       context.targets.markReceiverConfigured(receiverA, first.id);
       expect(context.targets.listUnconfiguredForReceiver(receiverA)).toEqual([]);

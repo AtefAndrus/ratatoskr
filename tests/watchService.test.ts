@@ -78,12 +78,14 @@ describe("WatchService", () => {
       expect(service.remove({ handle: "example", channelId: "c1" })).toEqual({
         removed: true,
         targetDisabled: false,
+        userId: "id-example",
         handle: "example",
         displayName: "EXAMPLE",
       });
       expect(service.remove({ handle: "@Example (EXAMPLE)", channelId: "c2" })).toEqual({
         removed: true,
         targetDisabled: true,
+        userId: "id-example",
         handle: "example",
         displayName: "EXAMPLE",
       });
@@ -163,9 +165,6 @@ describe("WatchService", () => {
       await service.add({ handle: "example", guildId: "g", channelId: "c" });
 
       expect(() => service.remove({ handle: "https://x.com/example", channelId: "c" })).toThrow(
-        "不正な X アカウント名です",
-      );
-      expect(() => context.targets.findByHandle("https://x.com/example")).toThrow(
         "不正な X アカウント名です",
       );
       expect(service.remove({ handle: "example", channelId: "c" })).toMatchObject({

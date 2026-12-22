@@ -29,8 +29,7 @@ export interface TestContext {
   guildSettings: GuildSettingsRepository;
 }
 
-export function createTestContext(): TestContext {
-  const db = openDatabase(":memory:");
+export function createTestContext(db: Database = openDatabase(":memory:")): TestContext {
   return {
     db,
     receivers: new ReceiverRepository(db, "default-bearer"),

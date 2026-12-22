@@ -39,6 +39,7 @@ describe("configureTargetNotifications", () => {
     expect(result.after.wantRetweets).toBe(true);
     expect(requests.map((request) => request.method)).toEqual(["GET", "POST", "POST", "GET"]);
     expect(requests[1]?.body).toContain("user_id=42");
+    expect(new URLSearchParams(requests[2]?.body ?? "").get("id")).toBe("42");
     expect(requests[2]?.body).toContain("device=true");
     expect(requests[2]?.body).toContain("retweets=true");
   });

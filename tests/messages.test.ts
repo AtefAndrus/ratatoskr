@@ -22,6 +22,7 @@ describe("コマンド応答の Markdown", () => {
   test("追加の応答は見出し、アカウント、投稿先、種別を段組みで返す", () => {
     expect(
       watchAddedMessage({
+        userId: "42",
         handle: "livedoornews",
         displayName: "ライブドアニュース",
         channelId: "1",
@@ -32,7 +33,7 @@ describe("コマンド応答の Markdown", () => {
     ).toBe(
       [
         "### 監視対象の設定を更新しました",
-        "**ライブドアニュース ([@livedoornews](https://x.com/livedoornews))**",
+        "**ライブドアニュース ([@livedoornews](https://x.com/i/user/42))**",
         "- 投稿先: <#1>",
         "- 送る種別: 通常投稿, 引用, リポスト",
         "-# 除外: 返信",
@@ -53,15 +54,16 @@ describe("コマンド応答の Markdown", () => {
     const message = watchListMessage({
       linkDomain: "fixupx.com",
       routes: [
-        { ...base, handle: "a", displayName: "A", channelId: "1", kinds: ALL_KINDS },
+        { ...base, userId: "10", handle: "a", displayName: "A", channelId: "1", kinds: ALL_KINDS },
         {
           ...base,
+          userId: "10",
           handle: "a",
           displayName: "A",
           channelId: "2",
           kinds: { ...ALL_KINDS, replies: false },
         },
-        { ...base, handle: "b", displayName: "B", channelId: "1", kinds: ALL_KINDS },
+        { ...base, userId: "11", handle: "b", displayName: "B", channelId: "1", kinds: ALL_KINDS },
       ],
     });
     expect(message).toEqual([
@@ -69,16 +71,48 @@ describe("コマンド応答の Markdown", () => {
         "### 監視対象の一覧",
         "-# 投稿 URL のドメイン: fixupx.com",
         "",
-        "**A ([@a](https://x.com/a))**",
+        "**A ([@a](https://x.com/i/user/10))**",
         "- <#1>  送る種別: すべて",
         "- <#2>  送る種別: 通常投稿, 引用, リポスト",
         "",
-        "**B ([@b](https://x.com/b))**",
+        "**B ([@b](https://x.com/i/user/11))**",
         "- <#1>  送る種別: すべて",
       ].join("\n"),
     ]);
     expect(watchListMessage({ linkDomain: "x.com", routes: [] })[0]).toContain(
       "監視対象はありません",
+    );
+  });
+
+  test("同じユーザー名の監視対象は一覧でまとめず、ユーザー ID を添える", () => {
+    const base = {
+      id: 0,
+      targetId: 1,
+      guildId: "g",
+      enabled: true,
+      createdBy: null,
+      createdAt: "",
+      kinds: ALL_KINDS,
+      mediaFilter: "all" as const,
+    };
+    expect(
+      watchListMessage({
+        linkDomain: "x.com",
+        routes: [
+          { ...base, userId: "10", handle: "a", displayName: "前", channelId: "1" },
+          { ...base, userId: "11", handle: "a", displayName: "今", channelId: "2" },
+        ],
+      })[0],
+    ).toEndWith(
+      [
+        "**前 ([@a](https://x.com/i/user/10))**",
+        "-# X のユーザー ID: 10",
+        "- <#1>  送る種別: すべて",
+        "",
+        "**今 ([@a](https://x.com/i/user/11))**",
+        "-# X のユーザー ID: 11",
+        "- <#2>  送る種別: すべて",
+      ].join("\n"),
     );
   });
 
@@ -96,6 +130,7 @@ describe("コマンド応答の Markdown", () => {
     };
     const routes = Array.from({ length: 60 }, (_, index) => ({
       ...base,
+      userId: `${index}`,
       handle: `example_user${index}`,
       displayName: `サンプル表示名${index}`,
     }));
@@ -122,6 +157,7 @@ describe("コマンド応答の Markdown", () => {
       createdAt: "",
       kinds: ALL_KINDS,
       mediaFilter: "all" as const,
+      userId: "42",
       handle: "example_user",
       displayName: "サンプル表示名",
       channelId: `98765432109876543${index % 10}`,
@@ -136,6 +172,7 @@ describe("コマンド応答の Markdown", () => {
   test("削除の応答はアカウントと投稿先を追加の応答と同じ段組みで返す", () => {
     expect(
       watchRemovedMessage({
+        userId: "42",
         handle: "livedoornews",
         displayName: "ライブドアニュース",
         channelId: "1",
@@ -143,7 +180,7 @@ describe("コマンド応答の Markdown", () => {
     ).toBe(
       [
         "### 監視対象から外しました",
-        "**ライブドアニュース ([@livedoornews](https://x.com/livedoornews))**",
+        "**ライブドアニュース ([@livedoornews](https://x.com/i/user/42))**",
         "- 投稿先: <#1>",
       ].join("\n"),
     );

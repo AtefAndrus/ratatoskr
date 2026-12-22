@@ -103,7 +103,7 @@ export class InternalPollCollector {
     logger.info("Internal poll collector started", { receiver: this.deps.receiverLabel });
     try {
       while (!signal.aborted) {
-        const byHandle = this.syncTargets();
+        const byUserId = this.syncTargets();
         const scheduled = this.scheduler.next();
         if (scheduled === null) {
           await delay(IDLE_WAIT_MS, undefined, { signal }).catch(() => undefined);
@@ -117,11 +117,11 @@ export class InternalPollCollector {
           if (signal.aborted) break;
           continue;
         }
-        const target = byHandle.get(scheduled.target);
+        const target = byUserId.get(scheduled.target);
         if (target === undefined) continue;
         try {
           const summary = await this.pollScheduledTarget(target, signal);
-          this.scheduler.complete(target.handle, completionFromSummary(summary));
+          this.scheduler.complete(target.userId, completionFromSummary(summary));
           this.status.lastPolledAt = new Date().toISOString();
           this.status.lastError = summary.error ?? summary.parseError;
           this.status.rateLimitRemaining = summary.rateLimitRemaining;
@@ -148,8 +148,8 @@ export class InternalPollCollector {
             target: target.handle,
             error,
           });
-          if (this.scheduler.snapshot().some((state) => state.target === target.handle)) {
-            this.scheduler.complete(target.handle, { outcome: "error" });
+          if (this.scheduler.snapshot().some((state) => state.target === target.userId)) {
+            this.scheduler.complete(target.userId, { outcome: "error" });
           }
         }
       }
@@ -188,17 +188,17 @@ export class InternalPollCollector {
 
   private syncTargets(): Map<string, TargetRecord> {
     const enabled = this.deps.selectTargets(this.deps.targets.listEnabled());
-    const byHandle = new Map(enabled.map((target) => [target.handle, target]));
+    const byUserId = new Map(enabled.map((target) => [target.userId, target]));
     const enabledIds = new Set(enabled.map((target) => target.id));
     for (const targetId of this.backfillNext) {
       if (!enabledIds.has(targetId)) this.backfillNext.delete(targetId);
     }
     for (const state of this.scheduler.snapshot()) {
-      if (!byHandle.has(state.target)) this.scheduler.removeTarget(state.target);
+      if (!byUserId.has(state.target)) this.scheduler.removeTarget(state.target);
     }
-    for (const handle of byHandle.keys()) this.scheduler.addTarget(handle);
-    this.status.targets = [...byHandle.keys()];
-    return byHandle;
+    for (const userId of byUserId.keys()) this.scheduler.addTarget(userId);
+    this.status.targets = enabled.map((target) => target.handle);
+    return byUserId;
   }
 
   private async pollTarget(
@@ -246,6 +246,8 @@ export class InternalPollCollector {
         isTargetAuthor: post.authorUserId === target.userId ? 1 : 0,
       })),
     );
+    // Discord への送信を待つ間に /watch add が確認した新しい名前を、取得したときの名前で戻さない。
+    this.refreshNames(target, result.posts);
     const saveBacklogProgress = (): void => this.saveBacklogProgress(target, mode, result);
     let deliveryResult = { sent: 0, failed: 0, skipped: 0, filtered: 0, suppressed: 0 };
     if (this.deps.delivery === null) {
@@ -260,7 +262,6 @@ export class InternalPollCollector {
         ...(mode.kind === "backfill" ? { notBefore: mode.notBefore } : {}),
       });
     }
-    this.refreshDisplayName(target, result.posts);
     return {
       target: target.handle,
       observationId: stored.observationId,
@@ -308,23 +309,39 @@ export class InternalPollCollector {
   }
 
   /**
-   * 表示名を /watch add のときにしか取らないと、改名後は Web Push のリポスト通知を監視対象に結べなくなる。
+   * 名前を /watch add のときにしか取らないと、改名後は Web Push のリポスト通知を監視対象に結べなくなり、
+   * まだ設定していない受信アカウントが、前のユーザー名で X を引いて設定できなくなる。
    * リポストの通知は URI が元投稿を指し、監視対象を決められるのはタイトルの表示名だけであるため。
    */
-  private refreshDisplayName(target: TargetRecord, posts: readonly InternalTimelinePost[]): void {
-    const displayName = posts
-      .find((post) => post.authorUserId === target.userId)
-      ?.authorDisplayName?.trim();
-    if (displayName === undefined || displayName === "" || displayName === target.displayName) {
+  private refreshNames(target: TargetRecord, posts: readonly InternalTimelinePost[]): void {
+    const own = posts.find((post) => post.authorUserId === target.userId);
+    if (own === undefined) return;
+    const names = {
+      handle: own.authorHandle?.toLowerCase() ?? target.handle,
+      displayName: own.authorDisplayName?.trim() || target.displayName,
+    };
+    if (hasSameNames(names, target)) return;
+    try {
+      // 取得の間に /watch add などが名前を更新していれば、応答の方が古いかもしれないので、次の取得に任せる。
+      const current = this.deps.targets.getById(target.id);
+      if (current === null || !hasSameNames(current, target)) return;
+      this.deps.targets.updateNames(target.id, names);
+    } catch (error) {
+      logger.warn("Target names could not be updated", { targetId: target.id, names, error });
       return;
     }
-    this.deps.targets.setDisplayName(target.id, displayName);
-    logger.info("Target display name updated", {
-      target: target.handle,
-      from: target.displayName,
-      to: displayName,
+    logger.info("Target names updated", {
+      targetId: target.id,
+      from: { handle: target.handle, displayName: target.displayName },
+      to: names,
     });
   }
+}
+
+type TargetNames = Pick<TargetRecord, "handle" | "displayName">;
+
+function hasSameNames(left: TargetNames, right: TargetNames): boolean {
+  return left.handle === right.handle && left.displayName === right.displayName;
 }
 
 export async function deliverNewInternalPosts(input: {

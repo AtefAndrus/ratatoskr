@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { openDatabase } from "../src/db";
 import { ProcessRunRepository } from "../src/db/repositories/processRuns";
+import { SCHEMA_VERSION } from "../src/db/schema";
 import { startProcessRun } from "../src/services/processRun";
 import { logger } from "../src/utils/logger";
 import { createTestContext } from "./helpers/database";
@@ -124,7 +125,9 @@ test("スキーマ 7 の DB に稼働記録と失敗時刻の索引を足し、�
     for (const opening of [1, 2]) {
       const db = openDatabase(path);
       try {
-        expect(db.query("SELECT version FROM schema_meta").get()).toEqual({ version: 8 });
+        expect(db.query("SELECT version FROM schema_meta").get()).toEqual({
+          version: SCHEMA_VERSION,
+        });
         expect(db.query("SELECT id, source FROM external_exchanges").all()).toEqual([
           { id: 1, source: "x_push_registration" },
         ]);

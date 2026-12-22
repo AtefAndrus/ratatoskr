@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 const TIMESTAMP_DEFAULT = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
@@ -343,9 +343,59 @@ const MIGRATIONS: ReadonlyArray<(database: Database) => void> = [
            OR response_status IS NULL OR response_status != 200;
     `);
   },
+  dropHandleUniqueness,
 ];
 
-export function applyMigrations(database: Database): void {
+/**
+ * X のユーザー名は別のアカウントに移ることがあるので、前の持ち主の行が残っていても登録できるよう、
+ * `handle` の一意の制約を外す。SQLite は列の制約だけを外せないので、表を作り直す。
+ */
+function dropHandleUniqueness(database: Database): void {
+  const count = (table: string): number =>
+    (database.query(`SELECT count(*) AS count FROM ${table}`).get() as { count: number }).count;
+  database.exec(`
+    CREATE TABLE watch_targets_rebuilt (
+      id INTEGER PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE,
+      handle TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+      created_at TEXT NOT NULL DEFAULT (${TIMESTAMP_DEFAULT}),
+      updated_at TEXT NOT NULL DEFAULT (${TIMESTAMP_DEFAULT})
+    ) STRICT;
+
+    INSERT INTO watch_targets_rebuilt
+      (id, user_id, handle, display_name, enabled, created_at, updated_at)
+    SELECT id, user_id, handle, display_name, enabled, created_at, updated_at FROM watch_targets;
+  `);
+  if (count("watch_targets_rebuilt") !== count("watch_targets")) {
+    throw new Error("監視対象の表を作り直せませんでした: 行の数が一致しません");
+  }
+  database.exec(`
+    DROP TABLE watch_targets;
+    ALTER TABLE watch_targets_rebuilt RENAME TO watch_targets;
+    CREATE INDEX watch_targets_display_name_idx ON watch_targets(display_name);
+  `);
+  for (const table of TABLES_REFERENCING_TARGETS) {
+    const violation = database
+      .query(
+        "SELECT 1 FROM pragma_foreign_key_check($table) WHERE parent = 'watch_targets' LIMIT 1",
+      )
+      .get({ table });
+    if (violation !== null) throw new Error(`監視対象の表を作り直せませんでした: ${table}`);
+  }
+}
+
+const TABLES_REFERENCING_TARGETS = [
+  "receiver_targets",
+  "routes",
+  "parsed_notifications",
+  "internal_graphql_observations",
+  "delivery_queue",
+  "backlog_progress",
+];
+
+export function applyMigrations(database: Database, targetVersion = SCHEMA_VERSION): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS schema_meta (
       version INTEGER NOT NULL
@@ -360,11 +410,30 @@ export function applyMigrations(database: Database): void {
   if (current.version > SCHEMA_VERSION) {
     throw new Error(`SQLite スキーマが新しすぎます: ${current.version}`);
   }
-  for (let version = current.version; version < MIGRATIONS.length; version += 1) {
+  for (let version = current.version; version < targetVersion; version += 1) {
     const migrate = MIGRATIONS[version]!;
-    database.transaction(() => {
+    const apply = database.transaction(() => {
       migrate(database);
       database.query("UPDATE schema_meta SET version = $version").run({ version: version + 1 });
-    })();
+    });
+    if (migrate === dropHandleUniqueness) withoutForeignKeys(database, apply);
+    else apply();
+  }
+}
+
+/**
+ * 外部キーが有効なまま DROP TABLE すると、参照する行まで連鎖で消える。
+ * トランザクションの中では切り替えが無視されるので、外で無効にして、無効になったことも確認する。
+ */
+function withoutForeignKeys(database: Database, run: () => void): void {
+  const enabled = (): boolean =>
+    (database.query("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys === 1;
+  const wasEnabled = enabled();
+  database.exec("PRAGMA foreign_keys = OFF");
+  try {
+    if (enabled()) throw new Error("外部キーを無効にできないため、表を作り直せません");
+    run();
+  } finally {
+    if (wasEnabled) database.exec("PRAGMA foreign_keys = ON");
   }
 }

@@ -162,8 +162,15 @@ async function withHandler(
 
 describe("watch コマンドの autocomplete", () => {
   test("候補の表示名と処理値を分離する", () => {
-    expect(watchAutocompleteChoices([{ handle: "usao926", displayName: "USAO@山奥" }])).toEqual([
-      { name: "@usao926 (USAO@山奥)", value: "usao926" },
+    const suggestion = { handle: "usao926", displayName: "USAO@山奥" };
+    expect(
+      watchAutocompleteChoices([
+        { ...suggestion, userId: "1", sharesHandle: false },
+        { ...suggestion, userId: "2", sharesHandle: true },
+      ]),
+    ).toEqual([
+      { name: "@usao926 (USAO@山奥)", value: "user:1" },
+      { name: "@usao926 [2] (USAO@山奥)", value: "user:2" },
     ]);
   });
 });
@@ -267,7 +274,7 @@ describe("watch コマンドの応答", () => {
             {
               content: [
                 `### ${heading}`,
-                "**EXAMPLE ([@example](https://x.com/example))**",
+                "**EXAMPLE ([@example](https://x.com/i/user/id-example))**",
                 "- 投稿先: <#c2>",
                 "- 送る種別: 通常投稿, 引用, リポスト",
                 "- 送るメディア: 画像付きのみ",
@@ -341,7 +348,7 @@ describe("watch コマンドの応答", () => {
           {
             content: [
               "### 監視対象から外しました",
-              "**Example ([@example](https://x.com/example))**",
+              "**Example ([@example](https://x.com/i/user/user-example))**",
               "- 投稿先: <#c2>",
             ].join("\n"),
             allowedMentions: NO_MENTIONS,
