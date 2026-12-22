@@ -138,9 +138,9 @@ async function bootstrap(): Promise<void> {
           logger.error("Background task failed during shutdown", { error: result.reason });
         }
       }
-      delivery.saveUnsavedOutcomes();
       await httpServer.stop();
       await client.destroy();
+      delivery.saveUnsavedOutcomes();
       processRun?.stop(reason);
       db.close();
       logger.info("Shutdown complete");

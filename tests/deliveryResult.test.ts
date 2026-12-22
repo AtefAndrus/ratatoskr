@@ -132,6 +132,27 @@ describe("送信の結果の保存", () => {
     });
   });
 
+  test("ほかの行の結果を保存できても、保存できていない行の更新を止めない", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      jest.useFakeTimers({ now: NOW });
+      enqueue(context, targetId, routeId, "1");
+      enqueue(context, targetId, routeId, "2");
+      failSaving(context, 1);
+      const service = new DeliveryService(
+        context.routes,
+        context.deliveries,
+        createRecordingSender(),
+      );
+      await service.drain();
+      expect(states(context)).toEqual({ "1": "sending", "2": "sent" });
+
+      jest.advanceTimersByTime(30_000);
+
+      expect(states(context)).toEqual({ "1": "sent", "2": "sent" });
+      expect(jest.getTimerCount()).toBe(0);
+    });
+  });
+
   test("送信が長引いている間は行を更新し続け、ほかのプロセスに回収させない", async () => {
     await withRoute(async (context, routeId, targetId) => {
       jest.useFakeTimers({ now: NOW });
