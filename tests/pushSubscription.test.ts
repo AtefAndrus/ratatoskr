@@ -50,12 +50,19 @@ function issueSubscriptions() {
 
 /**
  * 監督を動かし、`listens` の順に AutoPush の受信を終わらせる。
- * 尽きた後の受信は、停止の指示まで続ける。
+ * 尽きた後の受信が始まるか、X への登録が失敗したら、停止を指示する。
  */
 async function supervise(
   context: TestContext,
   listens: Error[],
-): Promise<{ uaids: string[]; outcomes: string[]; registeredAt: string | null | undefined }> {
+  registrationStatus = 200,
+): Promise<{
+  uaids: string[];
+  outcomes: string[];
+  registeredAt: string | null | undefined;
+  /** 停止を指示した後に、X への要求が止まる指示を受け取っていたか。 */
+  requestsStopped: boolean[];
+}> {
   const controller = new AbortController();
   const supervisor = new ReceiverSupervisor({
     ...context,
@@ -64,12 +71,14 @@ async function supervise(
     internalPollEnabled: false,
   });
   const uaids: string[] = [];
+  const requestSignals: Array<AbortSignal | null | undefined> = [];
   let registeredAt: string | null | undefined;
   const spies = [
     issueSubscriptions(),
-    spyOn(globalThis, "fetch").mockImplementation(
-      (async () => new Response("{}")) as unknown as typeof fetch,
-    ),
+    spyOn(globalThis, "fetch").mockImplementation((async (_input: unknown, init: RequestInit) => {
+      requestSignals.push(init.signal);
+      return new Response("{}", { status: registrationStatus });
+    }) as unknown as typeof fetch),
     spyOn(autopush, "listenAutopush").mockImplementation(async (session) => {
       uaids.push(session.uaid);
       const failure = listens.shift();
@@ -78,13 +87,18 @@ async function supervise(
       controller.abort();
     }),
   ];
-  const recordOutcome = spyOn(AuthFailureTracker.prototype, "record");
+  const recordOutcome = spyOn(AuthFailureTracker.prototype, "record").mockImplementation(
+    (outcome) => {
+      if (outcome !== "ok") controller.abort();
+    },
+  );
   try {
     await supervisor.run(controller.signal);
     return {
       uaids,
       outcomes: recordOutcome.mock.calls.map(([outcome]) => outcome),
       registeredAt,
+      requestsStopped: requestSignals.map((signal) => signal?.aborted ?? false),
     };
   } finally {
     recordOutcome.mockRestore();
@@ -232,6 +246,27 @@ describe("Web Push の購読の用意", () => {
     }
   });
 
+  test("登録した時刻の保存に失敗しても、その失敗を残して未登録のままにする", async () => {
+    const context = createTestContext();
+    try {
+      const id = addSubscribedReceiver(context);
+      spyOn(context.receivers, "markPushRegistered").mockImplementation(() => {
+        throw new Error("disk full");
+      });
+
+      await expect(register(context, id, async () => new Response("{}"))).rejects.toThrow(
+        "disk full",
+      );
+      expect(context.exchanges.listRecent(10)).toMatchObject([
+        { source: "x_push_registration", responseStatus: null, error: "disk full" },
+        { source: "x_push_registration", responseStatus: 200, error: null },
+      ]);
+      expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("購読が無いときと取り直しを頼まれたときは、AutoPush から購読を取って X へ登録する", async () => {
     const context = createTestContext();
     const registerAutopush = issueSubscriptions();
@@ -262,6 +297,7 @@ describe("Web Push の購読の用意", () => {
       expect(renewedPush.session).toMatchObject({ uaid: "uaid-2", channelId: "channel-2" });
       expect(renewedPush.registeredAt).toEqual(expect.any(String));
       expect([first.authVerified, renewed.authVerified]).toEqual([true, true]);
+      expect(registerAutopush).toHaveBeenCalledTimes(2);
       expect(context.receivers.getById(id)).toEqual(renewed.receiver);
       expect(
         getRecentLogs({ level: "info" }).filter((line) =>
@@ -283,10 +319,20 @@ describe("ReceiverSupervisor が用意する購読", () => {
 
       const registering = await supervise(context, []);
       const registeredAt = context.receivers.getById(id)?.push?.registeredAt;
-      expect(registering).toEqual({ uaids: ["uaid"], outcomes: ["ok"], registeredAt });
+      expect(registering).toEqual({
+        uaids: ["uaid"],
+        outcomes: ["ok"],
+        registeredAt,
+        requestsStopped: [true],
+      });
       expect(registeredAt).toEqual(expect.any(String));
 
-      expect(await supervise(context, [])).toEqual({ uaids: ["uaid"], outcomes: [], registeredAt });
+      expect(await supervise(context, [])).toEqual({
+        uaids: ["uaid"],
+        outcomes: [],
+        registeredAt,
+        requestsStopped: [],
+      });
     } finally {
       context.db.close();
     }
@@ -302,10 +348,31 @@ describe("ReceiverSupervisor が用意する購読", () => {
 
       expect(result.uaids).toEqual(["uaid", "uaid-1"]);
       expect(result.outcomes).toEqual(["ok"]);
-      expect(result.registeredAt).not.toBe("2026-01-01T00:00:00.000Z");
+      expect(Date.parse(result.registeredAt ?? "")).toBeGreaterThan(Date.parse("2026-01-01"));
+      expect(result.requestsStopped).toEqual([true]);
       expect(context.receivers.getById(id)?.push?.session.uaid).toBe("uaid-1");
     } finally {
       context.db.close();
+    }
+  });
+
+  test("起動時と取り直しのどちらでも、X が登録を拒否したら認証の失敗に数える", async () => {
+    for (const registeredAt of [null, "2026-01-01T00:00:00.000Z"]) {
+      const context = createTestContext();
+      try {
+        const id = addSubscribedReceiver(context);
+        if (registeredAt !== null) context.receivers.markPushRegistered(id, registeredAt);
+
+        const { outcomes } = await supervise(
+          context,
+          [new autopush.AutopushUaidChangedError("other")],
+          403,
+        );
+
+        expect(outcomes).toEqual(["failed"]);
+      } finally {
+        context.db.close();
+      }
     }
   });
 });

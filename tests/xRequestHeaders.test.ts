@@ -153,8 +153,9 @@ describe("X への要求の時間切れと停止", () => {
             Array.from({ length: count }, () => true),
           );
         }
-        expect(new Set(timeoutSpy.mock.calls.map(([milliseconds]) => milliseconds))).toEqual(
-          new Set([20_000]),
+        // 1 つの時間切れを使い回すと、後の要求ほど短い時間で止まる。
+        expect(timeoutSpy.mock.calls).toEqual(
+          Array.from({ length: count * (stoppable ? 2 : 1) }, () => [20_000]),
         );
       } finally {
         timeoutSpy.mockRestore();

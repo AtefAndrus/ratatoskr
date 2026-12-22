@@ -51,7 +51,7 @@ describe("RFC 8291 Web Push復号", () => {
     );
     encoded[encoded.length - 1] = (encoded[encoded.length - 1] ?? 0) ^ 1;
 
-    expect(decryptAes128Gcm(encoded, keys)).rejects.toThrow("認証または復号");
+    await expect(decryptAes128Gcm(encoded, keys)).rejects.toThrow("認証または復号");
   });
 });
 
