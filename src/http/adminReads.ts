@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { BacklogRepository } from "../db/repositories/backlog";
-import type { DeliveryRepository } from "../db/repositories/deliveries";
+import { DELIVERY_STATUSES, type DeliveryRepository } from "../db/repositories/deliveries";
 import type { ExchangeRepository } from "../db/repositories/exchanges";
 import type { InternalGraphqlRepository } from "../db/repositories/internalGraphql";
 import type { MaintenanceRepository } from "../db/repositories/maintenance";
@@ -25,7 +25,9 @@ export interface AdminReadRepositories {
   processRuns: ProcessRunRepository;
 }
 
-const limitSchema = z.number().int().min(1).max(1_000);
+export const MAX_LIST_LIMIT = 1_000;
+
+const limitSchema = z.number().int().min(1).max(MAX_LIST_LIMIT);
 const beforeSchema = z.number().int().nonnegative().optional();
 const timePageSchema = z.object({ until: z.string(), before: beforeSchema }).optional();
 
@@ -43,7 +45,7 @@ export const adminReadRequestSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("deliveries"),
     limit: limitSchema,
-    status: z.enum(["sent", "failed", "skipped_duplicate"]).optional(),
+    status: z.enum(DELIVERY_STATUSES).optional(),
     page: timePageSchema,
   }),
   z.object({
