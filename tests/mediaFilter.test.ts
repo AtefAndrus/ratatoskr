@@ -204,16 +204,18 @@ describe("追加取得の共有キャッシュ", () => {
 
       const results = await Promise.allSettled([
         cache.get(addReceiver(context, "a"), client("a", false), "100"),
-        cache.get(addReceiver(context, "b"), client("b", true), "100"),
+        cache.get(addReceiver(context, "b"), client("b", false), "100"),
         cache.get(addReceiver(context, "c"), client("c", true), "100"),
+        cache.get(addReceiver(context, "d"), client("d", true), "100"),
       ]);
 
       expect(results.map((result) => result.status)).toEqual([
         "rejected",
+        "rejected",
         "fulfilled",
         "fulfilled",
       ]);
-      expect(calls).toEqual(["a", "b"]);
+      expect(calls).toEqual(["a", "b", "c"]);
     } finally {
       context.db.close();
     }

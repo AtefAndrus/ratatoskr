@@ -112,11 +112,11 @@ describe("通知を起こした監視対象の決定", () => {
     expect((await resolve(repost, {}, [former, current])).source).toBeNull();
   });
 
-  test("tag の無い通知は、URL の投稿者が監視対象ならその投稿、違えば表示名の対象のリポストとする", async () => {
+  test("tag の無い通知は、URL の投稿者が監視対象ならその投稿とし、違えば結び付けない", async () => {
     const mismatched = { tagPostId: null, authorHandle: "renamed", notificationTitle: "単独" };
     expect((await resolve(mismatched, { "10": "3" })).source).toEqual(["charlie", "post"]);
     expect((await resolve(mismatched, { "10": "1" })).source).toEqual(["alpha", "post"]);
-    expect((await resolve(mismatched, { "10": "99" })).source).toEqual(["charlie", "repost"]);
+    expect((await resolve(mismatched, { "10": "99" })).source).toBeNull();
     expect((await resolve(mismatched)).source).toBeNull();
     const withoutHandle = { tagPostId: null, authorHandle: null, notificationTitle: "単独" };
     expect((await resolve(withoutHandle, { "10": "1" })).source).toEqual(["alpha", "post"]);

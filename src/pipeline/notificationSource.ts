@@ -11,6 +11,7 @@ export interface NotificationSource {
  *
  * 通知にあるのは表示名と、URL の投稿者のユーザー名だけで、どちらも別のアカウントと重なりうる。
  * 名前だけで 1 つに決まらないときは、投稿者をユーザー ID で確認する。
+ * tag が無いと通知を起こした投稿が分からないので、URL の投稿の投稿者を確認する。
  * `targets` には無効な監視対象も渡す。X 側のフォローは残り、通知が届き続けるためである。
  */
 export async function resolveNotificationSource(
@@ -36,11 +37,8 @@ export async function resolveNotificationSource(
     }
   }
   const authorUserId = await lookUpAuthor(tagPostId ?? postId);
-  if (authorUserId === null) return null;
   const author = targets.find((target) => target.userId === authorUserId);
-  if (author !== undefined) return { target: author, isRepost };
-  // tag が無いと通知を起こした投稿が分からないので、監視対象でない投稿者の投稿は、表示名の対象のリポストとみなす。
-  return tagPostId === null && titled !== null ? { target: titled, isRepost: true } : null;
+  return author === undefined ? null : { target: author, isRepost };
 }
 
 /**
