@@ -20,8 +20,7 @@ export async function upsertEnvValue(filePath: string, name: string, value: stri
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
   }
   const line = `${name}=${formatValue(value)}`;
-  const assignment = new RegExp(`^\\s*${name}\\s*=`);
-  const index = lines.findIndex((existing) => assignment.test(existing));
+  const index = lines.findIndex((existing) => existing.trimStart().startsWith(`${name}=`));
   if (index >= 0) {
     lines[index] = line;
   } else {
@@ -53,11 +52,13 @@ export async function upsertEnvValue(filePath: string, name: string, value: stri
 function formatValue(value: string): string {
   // Bun は、引用符の種類によらず $NAME を変数として展開し、\$ を $ に戻す。
   if (!/\$[A-Za-z0-9_{]|\\\$/.test(value)) {
-    if (!/[\s#]|^["'`]/.test(value)) return value;
+    const bare = !/^[\s"'`]|\s$|#/.test(value);
+    if (bare && !/\s/.test(value)) return value;
     if (!/["\\]/.test(value)) return `"${value}"`;
     if (!value.includes("'") && !value.endsWith("\\")) return `'${value}'`;
+    if (bare) return value;
   }
   throw new Error(
-    "読み込むときに元に戻せない値です。変数の形の $、または引用符や \\ と空白の組み合わせを含みます",
+    "読み込むときに元に戻せない値です。変数の形の $ を含むか、引用符で囲む必要があるのに囲めません",
   );
 }

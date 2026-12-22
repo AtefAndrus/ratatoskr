@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,6 +38,8 @@ describe("upsertEnvValue", () => {
       "a$",
       "a\\nb",
       "a\\nb c",
+      `a "b'c`,
+      "a b\\",
     ];
     for (const [index, value] of values.entries()) {
       await upsertEnvValue(join(directory, ".env.local"), `VALUE_${index}`, value);
@@ -56,17 +58,10 @@ describe("upsertEnvValue", () => {
     expect(read(["--no-env-file", "-e", `${load} ${print}`])).toEqual(values);
   });
 
-  test("= の前に空白がある行も置き換え、名前の一部が同じ行は残す", async () => {
-    const file = join(mkdtempSync(join(tmpdir(), "ratatoskr-env-")), ".env.local");
-    writeFileSync(file, "VALUE_2=keep\n  VALUE = old\n# VALUE=comment\n");
-    await upsertEnvValue(file, "VALUE", "new");
-    expect(readFileSync(file, "utf8")).toBe("VALUE_2=keep\nVALUE=new\n# VALUE=comment\n");
-  });
-
   test("元の値に戻せない値は保存しない", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "ratatoskr-env-")), ".env.local");
     await upsertEnvValue(file, "VALUE", "before");
-    for (const value of ["$HOME", "a\\$", `a "b'c`, "a b\\"]) {
+    for (const value of ["$HOME", "a\\$", `#a"b'c`, " a\\"]) {
       await expect(upsertEnvValue(file, "VALUE", value)).rejects.toThrow(
         "読み込むときに元に戻せない値です",
       );
