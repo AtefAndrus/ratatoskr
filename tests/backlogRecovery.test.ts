@@ -7,14 +7,17 @@ import { applyRetentionInChunks } from "../src/maintenance/retention";
 import { InternalPollCollector } from "../src/pipeline/internalPollCollector";
 import { DeliveryService } from "../src/services/deliveryService";
 import { AdaptivePollScheduler } from "../src/x/adaptivePollScheduler";
-import type { InternalTimelineFetchResult, XInternalGraphqlClient } from "../src/x/internalGraphql";
+import type { InternalTimelineFetchResult } from "../src/x/internalGraphql";
 import {
   addReceiver,
   addTarget,
   createRecordingSender,
   createTestContext,
   enqueueDelivery,
+  postIdAt,
+  setRouteCreatedAt,
 } from "./helpers/database";
+import { timelinePost, timelineResult } from "./helpers/timeline";
 
 describe("停止中投稿の補完", () => {
   test("収集ループは履歴の末尾の形とnotBeforeより古いページを補完の完了として保存する", async () => {
@@ -34,7 +37,7 @@ describe("停止中投稿の補完", () => {
         const receiverId = addReceiver(context);
         const targetId = addTarget(context, { userId: "42", handle: "example" });
         context.routes.add({ targetId, guildId: "g", channelId: "c" });
-        setRouteCreatedAt(context.db, targetId, "2026-09-01T00:00:00.000Z");
+        setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
         const controller = new AbortController();
         const requests: Array<string | null> = [];
         const client = {
@@ -47,7 +50,7 @@ describe("停止中投稿の補完", () => {
             controller.abort();
             return cursorPage;
           },
-        } as unknown as XInternalGraphqlClient;
+        };
         const collector = new InternalPollCollector({
           receiverId,
           receiverLabel: "receiver-a",
@@ -84,7 +87,7 @@ describe("停止中投稿の補完", () => {
       const receiverId = addReceiver(context);
       const targetId = addTarget(context, { userId: "42", handle: "example" });
       context.routes.add({ targetId, guildId: "g", channelId: "c" });
-      setRouteCreatedAt(context.db, targetId, "2026-09-01T00:00:00.000Z");
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       const controller = new AbortController();
       const requests: Array<string | null> = [];
       const pages = new Map<string, InternalTimelineFetchResult>([
@@ -100,7 +103,7 @@ describe("停止中投稿の補完", () => {
           requests.push(cursor ?? null);
           return pages.get(cursor ?? "latest")!;
         },
-      } as unknown as XInternalGraphqlClient;
+      };
       const sender = createRecordingSender();
       const delivery = new DeliveryService(context.routes, context.deliveries, {
         async sendPostUrl(channelId, postUrl) {
@@ -146,7 +149,7 @@ describe("停止中投稿の補完", () => {
       const receiverB = addReceiver(context, "b");
       const targetId = addTarget(context, { handle: "example" });
       context.routes.add({ targetId, guildId: "g", channelId: "c" });
-      setRouteCreatedAt(context.db, targetId, "2026-09-01T00:00:00.000Z");
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       seedSuccessfulObservation(context.db, receiverA, targetId, ["known-1", "known-2", "known-3"]);
       expect(context.backlog.ensure(targetId)).toMatchObject({
         notBefore: "2026-09-02T00:00:00.000Z",
@@ -202,7 +205,7 @@ describe("停止中投稿の補完", () => {
       const receiverId = addReceiver(context);
       const targetId = addTarget(context, { userId: "42", handle: "example" });
       context.routes.add({ targetId, guildId: "g", channelId: "old-channel" });
-      setRouteCreatedAt(context.db, targetId, "2026-09-01T00:00:00.000Z");
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       seedSuccessfulObservation(context.db, receiverId, targetId, [
         "known-1",
         "known-2",
@@ -259,7 +262,7 @@ describe("停止中投稿の補完", () => {
           if (cursor === undefined) {
             return page(
               [
-                postAt("offline-before-route", "2026-09-03T18:00:00.000Z"),
+                postAt("offline-before-route", "2026-09-03T11:00:00.000Z"),
                 postAt("offline-after-route", "2026-09-04T12:00:00.000Z"),
               ],
               "second-cursor",
@@ -279,7 +282,7 @@ describe("停止中投稿の補完", () => {
             498,
           );
         },
-      } as unknown as XInternalGraphqlClient;
+      };
       const sender = createRecordingSender();
       const originalAcquire = context.backlog.acquire.bind(context.backlog);
       const leaseDurationsMs: number[] = [];
@@ -312,6 +315,10 @@ describe("停止中投稿の補完", () => {
       });
       expect(sender.sent.filter((value) => value.startsWith("new-channel:"))).toEqual([
         "new-channel:https://x.com/example/status/offline-after-route",
+      ]);
+      expect(sender.sent.filter((value) => value.startsWith("old-channel:"))).toEqual([
+        "old-channel:https://x.com/example/status/offline-before-route",
+        "old-channel:https://x.com/example/status/offline-after-route",
       ]);
     } finally {
       context.db.close();
@@ -389,7 +396,7 @@ describe("停止中投稿の補完", () => {
       const receiverB = addReceiver(context, "b");
       const targetId = addTarget(context, { userId: "42", handle: "example" });
       context.routes.add({ targetId, guildId: "g", channelId: "c" });
-      setRouteCreatedAt(context.db, targetId, "2026-09-01T00:00:00.000Z");
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       context.backlog.ensure(targetId);
       context.backlog.startFromLatest(targetId, "cursor-1", "2026-09-03T00:00:00.000Z");
       const controller = new AbortController();
@@ -404,7 +411,7 @@ describe("停止中投稿の補完", () => {
             ? page([], "unused-latest-cursor", [], 499)
             : page([post("1"), post("2")], "cursor-2", ["1", "2"], 498);
         },
-      } as unknown as XInternalGraphqlClient;
+      };
       const originalAcquire = context.backlog.acquire.bind(context.backlog);
       let firstLeaseUntil: string | null = null;
       context.backlog.acquire = (id, receiverId, now, leaseUntil) => {
@@ -503,13 +510,119 @@ describe("停止中投稿の補完", () => {
     }
   });
 
+  test("途中で一度使ったカーソルへ戻ったときも、循環として完了にする", () => {
+    const context = createTestContext();
+    try {
+      const receiverId = addReceiver(context);
+      const targetId = addTarget(context, { handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      context.backlog.ensure(targetId);
+      context.backlog.startFromLatest(targetId, "cursor-1", "2026-09-03T00:00:00.000Z");
+      const savePage = (requestedCursor: string, bottomCursor: string): void =>
+        context.backlog.savePage({
+          targetId,
+          receiverId,
+          requestedCursor,
+          bottomCursor,
+          regularPostIds: [],
+          unpinnedPostTimesMs: [null],
+          hasUnknownEntries: false,
+          now: "2026-09-03T00:00:03.000Z",
+        });
+      savePage("cursor-1", "cursor-2");
+      expect(context.backlog.get(targetId)).toMatchObject({
+        state: "pending",
+        nextCursor: "cursor-2",
+        seenCursors: ["cursor-1"],
+      });
+      savePage("cursor-2", "cursor-1");
+      expect(context.backlog.get(targetId)).toMatchObject({
+        state: "complete",
+        nextCursor: null,
+        seenCursors: ["cursor-1", "cursor-2"],
+        lastStopReason: "cursor_cycle",
+      });
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("通常取得が失敗した間は補完を始めず、補完の取得が失敗したときはカーソルを残して理由を保存する", async () => {
+    const context = createTestContext();
+    try {
+      const receiverId = addReceiver(context);
+      const targetId = addTarget(context, { userId: "42", handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
+      const controller = new AbortController();
+      const failed = (fields: Partial<InternalTimelineFetchResult>) => ({
+        ...page([], null, [], 499),
+        ...fields,
+      });
+      const responses = [
+        failed({ responseStatus: 500, error: "HTTP 500" }),
+        failed({ parseError: "latest-unreadable" }),
+        page([post("3")], "cursor-1", ["3"], 498),
+        failed({ responseStatus: 500, error: "HTTP 500" }),
+        page([post("3")], "cursor-1", ["3"], 497),
+        failed({ parseError: "backfill-unreadable" }),
+      ];
+      const requests: Array<string | null> = [];
+      const progressBefore: unknown[] = [];
+      const client = {
+        async fetchUserTweetsAndReplies(
+          _target: { userId: string; handle: string },
+          cursor?: string,
+        ): Promise<InternalTimelineFetchResult> {
+          requests.push(cursor ?? null);
+          const progress = context.backlog.get(targetId);
+          progressBefore.push([progress?.nextCursor, progress?.lastStopReason]);
+          const response = responses.shift()!;
+          if (responses.length === 0) controller.abort();
+          return response;
+        },
+      };
+      const collector = new InternalPollCollector({
+        receiverId,
+        receiverLabel: "receiver-a",
+        client,
+        targets: context.targets,
+        observations: context.observations,
+        backlog: context.backlog,
+        delivery: null,
+        selectTargets: (targets) => targets,
+        scheduler: fastScheduler(),
+      });
+
+      await collector.run(controller.signal);
+
+      expect(requests).toEqual([null, null, null, "cursor-1", null, "cursor-1"]);
+      expect(progressBefore).toEqual([
+        [null, null],
+        [null, null],
+        [null, null],
+        ["cursor-1", "page_saved"],
+        ["cursor-1", "HTTP 500"],
+        ["cursor-1", "HTTP 500"],
+      ]);
+      expect(context.backlog.get(targetId)).toMatchObject({
+        state: "pending",
+        nextCursor: "cursor-1",
+        lastStopReason: "backfill-unreadable",
+        leaseUntil: null,
+      });
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("判別できないエントリのあるページでは続け、投稿枠もそれも無いページは毎回別のBottomカーソルが付いても完了にする", () => {
     const context = createTestContext();
     try {
       const receiverId = addReceiver(context);
       const targetId = addTarget(context, { handle: "example" });
       context.routes.add({ targetId, guildId: "g", channelId: "c" });
-      setRouteCreatedAt(context.db, targetId, "2026-09-01T00:00:00.000Z");
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       context.backlog.ensure(targetId, "2026-09-02T00:00:00.000Z");
       context.backlog.startFromLatest(targetId, "end-rWY", "2026-09-03T00:00:00.000Z");
       const savePage = (
@@ -558,7 +671,7 @@ describe("停止中投稿の補完", () => {
       const receiverId = addReceiver(context);
       const targetId = addTarget(context, { handle: "example" });
       context.routes.add({ targetId, guildId: "g", channelId: "c" });
-      setRouteCreatedAt(context.db, targetId, "2026-09-01T00:00:00.000Z");
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       context.backlog.ensure(targetId, "2026-09-02T00:00:00.000Z");
       context.backlog.startFromLatest(targetId, "cursor-1", "2026-09-03T00:00:00.000Z");
       const savePage = (
@@ -656,7 +769,7 @@ describe("永続送信キュー", () => {
     try {
       const targetId = addTarget(context, { handle: "example" });
       const route = context.routes.add({ targetId, guildId: "g", channelId: "c" }).route;
-      setRouteCreatedAt(context.db, targetId, "2026-09-01T00:00:00.000Z");
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       enqueue(context, targetId, route.id, "1");
       enqueue(context, targetId, route.id, "2");
       context.db.query("UPDATE delivery_queue SET state = 'sending' WHERE post_id = '2'").run();
@@ -773,7 +886,7 @@ describe("永続送信キュー", () => {
     try {
       const targetId = addTarget(context, { handle: "example" });
       const route = context.routes.add({ targetId, guildId: "g", channelId: "c" }).route;
-      setRouteCreatedAt(context.db, targetId, "2026-09-03T00:00:00.000Z");
+      setRouteCreatedAt(context, targetId, "2026-09-03T00:00:00.000Z");
       const sender = createRecordingSender();
       const service = new DeliveryService(context.routes, context.deliveries, sender);
       expect(
@@ -901,18 +1014,7 @@ function post(postId: string) {
 }
 
 function postAt(postId: string, createdAt: string) {
-  return {
-    postId,
-    createdAt,
-    authorUserId: "42",
-    authorHandle: "example",
-    authorDisplayName: null,
-    types: ["original" as const],
-    referencedPostIds: [],
-    referencedAuthorHandle: null,
-    mediaTypes: [],
-    rawResult: {},
-  };
+  return { ...timelinePost({ postId }), createdAt };
 }
 
 function page(
@@ -921,38 +1023,16 @@ function page(
   regularPostIds: string[],
   remaining: number,
 ): InternalTimelineFetchResult {
-  return {
+  return timelineResult({
     fetchedAt: "2026-09-03T00:00:10.000Z",
     completedAt: "2026-09-03T00:00:10.100Z",
-    queryId: "q",
-    endpoint: "https://x.com/i/api/graphql/q/UserTweetsAndReplies",
-    variables: {},
-    features: {},
-    transactionId: null,
-    responseStatus: 200,
-    responseText: "{}",
     rateLimitLimit: 500,
     rateLimitRemaining: remaining,
     rateLimitResetAt: new Date(Date.now() + 60_000).toISOString(),
-    error: null,
-    parseError: null,
     posts,
     regularPostIds,
-    unpinnedPostIds: posts.map((value) => snowflakeAt(value.createdAt)),
-    hasUnknownEntries: false,
+    unpinnedPostIds: posts.map((value) => postIdAt(value.createdAt)),
     bottomCursor,
-  };
-}
-
-/** 補完の完了判定は投稿枠の ID から時刻を復元するので、作成時刻に合う Snowflake を作る。 */
-function snowflakeAt(createdAt: string): string {
-  return String((BigInt(Date.parse(createdAt)) - 1_288_834_974_657n) << 22n);
-}
-
-function setRouteCreatedAt(db: Database, targetId: number, createdAt: string): void {
-  db.query("UPDATE routes SET created_at = $createdAt WHERE target_id = $targetId").run({
-    targetId,
-    createdAt,
   });
 }
 

@@ -12,6 +12,9 @@ export interface TargetRecord {
   updatedAt: string;
 }
 
+/** X で照会して得た、監視対象として保存する内容。 */
+export type NewTarget = Pick<TargetRecord, "userId" | "handle" | "displayName">;
+
 interface RawTarget extends Omit<TargetRecord, "enabled"> {
   enabled: number;
 }
@@ -29,7 +32,7 @@ function toRecord(row: RawTarget): TargetRecord {
 export class TargetRepository {
   constructor(private readonly db: Database) {}
 
-  upsert(input: { userId: string; handle: string; displayName: string }): TargetRecord {
+  upsert(input: NewTarget): TargetRecord {
     const row = this.db
       .query(
         `INSERT INTO watch_targets (user_id, handle, display_name)

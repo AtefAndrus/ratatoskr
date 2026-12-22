@@ -3,7 +3,8 @@ import type { Database } from "bun:sqlite";
 import { recentPageSql, type TimePage } from "./recentPage";
 
 export type DeliverySource = "webpush" | "internal_graphql";
-export type DeliveryStatus = "sent" | "failed" | "skipped_duplicate";
+export const DELIVERY_STATUSES = ["sent", "failed", "skipped_duplicate"] as const;
+export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 export type DeliveryQueueState = "pending" | "sending" | "failed" | "sent";
 
 export interface QueuedDelivery {

@@ -5,8 +5,9 @@ import type {
   DeliverySource,
   NewQueuedDelivery,
 } from "../db/repositories/deliveries";
-import type { GuildSettingsRepository, LinkDomain } from "../db/repositories/guildSettings";
+import type { GuildSettingsRepository } from "../db/repositories/guildSettings";
 import type { RouteRecord, RouteRepository } from "../db/repositories/routes";
+import { isFxEmbedDomain, rewritePostUrl } from "../linkDomain";
 import { isMediaAllowed, type MediaFilter, type MediaTypes } from "../mediaFilter";
 import { isKindAllowed, type PostKind, type RouteKinds } from "../postKinds";
 import { errorText } from "../utils/errorText";
@@ -67,31 +68,10 @@ export interface DeliverablePost {
   reobserved?: boolean;
 }
 
-interface EnqueuedPost {
-  postId: string;
-  queuedRoutes: Array<{ id: number; routeId: number }>;
-  result: DeliveryResult;
-}
-
 interface PreparedPost {
-  postId: string;
   reobserved: boolean;
   queueInputs: NewQueuedDelivery[];
-  result: DeliveryResult;
-}
-
-/** x.com の投稿 URL をサーバー設定のドメインに差し替える。x.com 以外のホストはそのまま返す。 */
-export function rewritePostUrl(postUrl: string, linkDomain: LinkDomain): string {
-  if (linkDomain === "x.com") return postUrl;
-  let parsed: URL;
-  try {
-    parsed = new URL(postUrl);
-  } catch {
-    return postUrl;
-  }
-  if (parsed.hostname !== "x.com" && parsed.hostname !== "www.x.com") return postUrl;
-  parsed.hostname = linkDomain;
-  return parsed.toString();
+  filtered: number;
 }
 
 /** Discord 受理後から送信済み状態の保存までに停止した場合は、欠落を避けるため再送する。 */
@@ -133,60 +113,51 @@ export class DeliveryService {
     attemptedAt: string,
     afterEnqueue: () => void = () => undefined,
   ): Promise<DeliveryResult> {
-    const prepared: PreparedPost[] = [];
-    for (const post of posts) prepared.push(await this.prepare(post, attemptedAt));
-    const queueInputs = prepared.flatMap((post) => post.queueInputs);
-    const enqueued: EnqueuedPost[] = [];
-    let skipped = 0;
-    this.deliveries.enqueueBatch(queueInputs, (queueIds) => {
-      let queueIndex = 0;
-      for (const post of prepared) {
-        const queuedRoutes: Array<{ id: number; routeId: number }> = [];
-        for (const input of post.queueInputs) {
-          const queueId = queueIds[queueIndex];
-          if (queueId !== null && queueId !== undefined) {
-            queuedRoutes.push({ id: queueId, routeId: input.routeId });
-          } else {
-            post.result.skipped += 1;
-            if (!post.reobserved) {
-              this.deliveries.record({
-                source: input.source,
-                sourceRecordId: input.sourceRecordId,
-                routeId: input.routeId,
-                attemptedAt,
-                status: "skipped_duplicate",
-              });
-              skipped += 1;
-            }
-          }
-          queueIndex += 1;
-        }
-        enqueued.push({ postId: post.postId, queuedRoutes, result: post.result });
-      }
-      afterEnqueue();
-    });
-    for (let index = 0; index < skipped; index += 1) {
-      metrics.increment("delivery.skipped_duplicate");
-    }
-    await this.drainEnqueued(
-      enqueued.flatMap((post) => post.queuedRoutes.map((route) => route.id)),
-    );
     const result: DeliveryResult = { sent: 0, failed: 0, skipped: 0, filtered: 0 };
-    for (const post of enqueued) {
-      result.skipped += post.result.skipped;
-      result.filtered += post.result.filtered;
-      for (const route of post.queuedRoutes) {
-        const state = this.deliveries.queueState(route.routeId, post.postId);
-        if (state === "sent") result.sent += 1;
-        else if (state === "failed") result.failed += 1;
-      }
+    const candidates: Array<{ input: NewQueuedDelivery; reobserved: boolean }> = [];
+    for (const post of posts) {
+      const { reobserved, queueInputs, filtered } = await this.prepare(post, attemptedAt);
+      result.filtered += filtered;
+      for (const input of queueInputs) candidates.push({ input, reobserved });
+    }
+    const enqueued: Array<{ id: number; routeId: number; postId: string }> = [];
+    let recordedDuplicates = 0;
+    this.deliveries.enqueueBatch(
+      candidates.map(({ input }) => input),
+      (queueIds) => {
+        for (const [index, { input, reobserved }] of candidates.entries()) {
+          const id = queueIds[index];
+          if (id !== null && id !== undefined) {
+            enqueued.push({ id, routeId: input.routeId, postId: input.postId });
+            continue;
+          }
+          result.skipped += 1;
+          if (reobserved) continue;
+          this.deliveries.record({
+            source: input.source,
+            sourceRecordId: input.sourceRecordId,
+            routeId: input.routeId,
+            attemptedAt,
+            status: "skipped_duplicate",
+          });
+          recordedDuplicates += 1;
+        }
+        afterEnqueue();
+      },
+    );
+    metrics.increment("delivery.skipped_duplicate", recordedDuplicates);
+    await this.drainEnqueued(enqueued.map(({ id }) => id));
+    for (const { routeId, postId } of enqueued) {
+      const state = this.deliveries.queueState(routeId, postId);
+      if (state === "sent") result.sent += 1;
+      else if (state === "failed") result.failed += 1;
     }
     return result;
   }
 
   private async prepare(post: DeliverablePost, attemptedAt: string): Promise<PreparedPost> {
     const routes = dedupeByChannel(this.routes.listEnabledByTarget(post.targetId));
-    const result: DeliveryResult = { sent: 0, failed: 0, skipped: 0, filtered: 0 };
+    let filtered = 0;
     const kinds = new KindsResolver(post.kinds);
     const media = new MediaResolver(post.mediaTypes);
     const reobserved = post.reobserved === true;
@@ -198,14 +169,14 @@ export class DeliveryService {
       // 種別で落ちる経路のためにメディアを引かない。取得は種別の判定より後に置く。
       if (!(await kinds.isAllowed(route.kinds))) {
         increment("delivery.filtered");
-        result.filtered += 1;
+        filtered += 1;
         continue;
       }
       if (!(await media.isAllowed(route.mediaFilter))) {
         increment("delivery.filtered");
         increment("delivery.filtered_media");
         if ((await media.resolve()) === null) increment("delivery.media_unknown");
-        result.filtered += 1;
+        filtered += 1;
         continue;
       }
       const createdAt =
@@ -216,7 +187,7 @@ export class DeliveryService {
         createdAt === null ||
         new Date(createdAt).getTime() < new Date(route.createdAt).getTime()
       ) {
-        result.filtered += 1;
+        filtered += 1;
         continue;
       }
       const resolvedKinds = await kinds.forQueue(route.kinds);
@@ -232,7 +203,7 @@ export class DeliveryService {
         queuedAt: attemptedAt,
       });
     }
-    return { postId: post.postId, reobserved, queueInputs, result };
+    return { reobserved, queueInputs, filtered };
   }
 
   async drain(): Promise<void> {
@@ -285,7 +256,7 @@ export class DeliveryService {
           sent.messageId,
           new Date(sentAtMs).toISOString(),
         );
-        if (linkDomain === "fixupx.com" || linkDomain === "fixvx.com") {
+        if (isFxEmbedDomain(linkDomain)) {
           if (sent.embedLinks === true) {
             try {
               this.embedRepair?.schedule({
@@ -341,21 +312,21 @@ class KindsResolver {
   async isAllowed(routeKinds: RouteKinds): Promise<boolean> {
     if (typeof this.source !== "function") return isKindAllowed(routeKinds, this.source);
     if (routeKinds.posts === routeKinds.quotes) return routeKinds.posts;
-    this.resolved ??= this.source().catch((error: unknown) => {
-      logger.warn("Post kind resolution failed; treating as post or quote", { error });
-      return ["posts", "quotes"] as const;
-    });
-    return isKindAllowed(routeKinds, await this.resolved);
+    return isKindAllowed(routeKinds, await this.resolve(this.source));
   }
 
   async forQueue(routeKinds: RouteKinds): Promise<readonly PostKind[]> {
     if (typeof this.source !== "function") return this.source;
     if (routeKinds.posts === routeKinds.quotes) return ["posts", "quotes"];
-    this.resolved ??= this.source().catch((error: unknown) => {
+    return await this.resolve(this.source);
+  }
+
+  private resolve(source: () => Promise<readonly PostKind[]>): Promise<readonly PostKind[]> {
+    this.resolved ??= source().catch((error: unknown) => {
       logger.warn("Post kind resolution failed; treating as post or quote", { error });
       return ["posts", "quotes"] as const;
     });
-    return await this.resolved;
+    return this.resolved;
   }
 }
 

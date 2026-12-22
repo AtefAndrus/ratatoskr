@@ -7,6 +7,8 @@ import type { XInternalGraphqlClient } from "../x/internalGraphql";
 /** 種別とメディアを覚えておく投稿の件数。通知が届いてから配信するまでの間だけ効けばよいので小さくてよい。 */
 const DEFAULT_LIMIT = 500;
 
+type TweetLookupClient = Pick<XInternalGraphqlClient, "fetchTweetResult">;
+
 /**
  * 投稿 1 件の種別とメディアを、受信アカウントをまたいで一度だけ解決する。
  * 受信アカウントは全員が同じ投稿の通知を受け取るため、経路単位の重複排除より前に走るこの取得だけが
@@ -23,7 +25,7 @@ export class PostLookupCache {
     this.cache = new SharedPromiseCache<PostLookup>(limit);
   }
 
-  get(receiverId: number, client: XInternalGraphqlClient, postId: string): Promise<PostLookup> {
+  get(receiverId: number, client: TweetLookupClient, postId: string): Promise<PostLookup> {
     return this.cache.get(postId, () => this.fetch(receiverId, client, postId));
   }
 
@@ -34,7 +36,7 @@ export class PostLookupCache {
    */
   private async fetch(
     receiverId: number,
-    client: XInternalGraphqlClient,
+    client: TweetLookupClient,
     postId: string,
   ): Promise<PostLookup> {
     const result = await client.fetchTweetResult(postId);

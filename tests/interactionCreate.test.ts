@@ -32,9 +32,8 @@ interface CommandInput {
   /** コマンドを実行したチャンネル。 */
   channel?: object | null;
   botMember?: object | null;
-  /** 失敗させる応答のメソッドと、失敗させる回数 (既定は 1 回)。 */
-  failOn?: string;
-  failures?: number;
+  /** 応答のメソッドごとの、失敗させる回数。 */
+  failures?: Record<string, number>;
 }
 
 /**
@@ -47,7 +46,7 @@ function fakeCommand(input: CommandInput): {
   isIdle: () => boolean;
 } {
   const calls: Call[] = [];
-  let failures = input.failures ?? 1;
+  const attempts: Record<string, number> = {};
   let busy = false;
   const send = async (method: string, payload?: unknown): Promise<void> => {
     if (busy) throw new Error(`${method} の前の応答が終わっていない`);
@@ -58,10 +57,9 @@ function fakeCommand(input: CommandInput): {
     calls.push(payload === undefined ? [method] : [method, payload]);
     await Bun.sleep(0);
     busy = false;
-    if (input.failOn === method && failures > 0) {
-      failures -= 1;
-      throw new Error(`${method} failed`);
-    }
+    const attempt = (attempts[method] ?? 0) + 1;
+    attempts[method] = attempt;
+    if (attempt <= (input.failures?.[method] ?? 0)) throw new Error(`${method} failed ${attempt}`);
   };
   const interaction = {
     commandName: "watch",
@@ -81,7 +79,7 @@ function fakeCommand(input: CommandInput): {
         return value;
       },
       getBoolean: (name: string) => input.booleans?.[name] ?? null,
-      getChannel: () => input.channelOption ?? null,
+      getChannel: (name: string) => (name === "channel" ? (input.channelOption ?? null) : null),
     },
     async reply(payload: unknown) {
       await send("reply", payload);
@@ -193,8 +191,10 @@ describe("watch コマンドの応答", () => {
 
   test("list は本人だけに見せ、2 通目からは並び順に追送する", async () => {
     await withHandler(async ({ context, execute }) => {
-      for (let index = 0; index < 60; index += 1) {
-        const targetId = addTarget(context, { handle: `account_${index}` });
+      // 登録した順とも数値の順とも違う並びにするため、桁数の違う名前を逆の順に登録する
+      const handles = Array.from({ length: 60 }, (_, index) => `account_${index + 1}`).toSorted();
+      for (const handle of handles.toReversed()) {
+        const targetId = addTarget(context, { handle });
         context.routes.add({ targetId, guildId: "g1", channelId: "c1" });
       }
 
@@ -210,9 +210,7 @@ describe("watch コマンドの応答", () => {
       const listed = calls.flatMap(([, payload]) => [
         ...(payload as { content: string }).content.matchAll(/\[@(account_\d+)\]/g),
       ]);
-      expect(listed.map((match) => match[1])).toEqual(
-        context.routes.listByGuild("g1").map((route) => route.handle),
-      );
+      expect(listed.map((match) => match[1])).toEqual(handles);
       for (const [index, [, payload]] of calls.entries()) {
         expect(payload).toEqual({
           content: expect.stringContaining(`(${index + 1}/${calls.length})`),
@@ -328,7 +326,7 @@ describe("watch コマンドの応答", () => {
 
   test("remove の成功はサーバーに公開し、該当なしは本人だけに見せる", async () => {
     await withHandler(async ({ context, execute }) => {
-      const targetId = addTarget(context, { handle: "example" });
+      const targetId = addTarget(context, { handle: "example", displayName: "Example" });
       context.routes.add({ targetId, guildId: "g1", channelId: "c1" });
       context.routes.add({ targetId, guildId: "g1", channelId: "c2" });
       const remove = {
@@ -341,7 +339,11 @@ describe("watch コマンドの応答", () => {
         [
           "reply",
           {
-            content: expect.stringMatching(/^### 監視対象から外しました\n.*@example.*<#c2>/s),
+            content: [
+              "### 監視対象から外しました",
+              "**Example ([@example](https://x.com/example))**",
+              "- 投稿先: <#c2>",
+            ].join("\n"),
             allowedMentions: NO_MENTIONS,
           },
         ],
@@ -393,16 +395,16 @@ describe("watch コマンドの例外", () => {
         context.routes.add({ targetId, guildId: "g1", channelId: "c1" });
       }
 
-      const calls = await execute({ subcommand: "list", failOn: "followUp", failures: 2 });
+      const calls = await execute({ subcommand: "list", failures: { followUp: 2 } });
 
       expect(calls.map(([method]) => method)).toEqual(["reply", "followUp", "followUp"]);
       expect(calls[2]?.[1]).toEqual(
-        ephemeralError("コマンドの実行中にエラーが発生しました: followUp failed"),
+        ephemeralError("コマンドの実行中にエラーが発生しました: followUp failed 1"),
       );
       expect(metrics.snapshot().counters["command.errors"]).toBe(1);
       expect(getRecentLogs({ level: "error" })).toEqual([
-        expect.stringMatching(/\[ERROR\] Command execution failed .*followUp failed/),
-        expect.stringMatching(/\[ERROR\] Failed to send error message .*followUp failed/),
+        expect.stringMatching(/\[ERROR\] Command execution failed .*followUp failed 1/),
+        expect.stringMatching(/\[ERROR\] Failed to send error message .*followUp failed 2/),
       ]);
     });
   });
@@ -414,7 +416,7 @@ describe("watch コマンドの例外", () => {
       const calls = await execute({
         subcommand: "add",
         strings: { account: "example" },
-        failOn: "editReply",
+        failures: { editReply: 1 },
       });
 
       expect(calls.map(([method]) => method)).toEqual([
@@ -424,7 +426,7 @@ describe("watch コマンドの例外", () => {
         "followUp",
       ]);
       expect(calls[3]?.[1]).toEqual(
-        ephemeralError("コマンドの実行中にエラーが発生しました: editReply failed"),
+        ephemeralError("コマンドの実行中にエラーが発生しました: editReply failed 1"),
       );
       expect(metrics.snapshot().counters["command.errors"]).toBe(1);
     });
@@ -438,16 +440,63 @@ describe("watch コマンドの例外", () => {
         await execute({
           subcommand: "add",
           strings: { account: "example", media: "unknown" },
-          failOn: "deleteReply",
+          failures: { deleteReply: 1 },
         }),
       ).toEqual([
         ["deferReply"],
         ["deleteReply"],
         ["deleteReply"],
-        ["followUp", ephemeralError("コマンドの実行中にエラーが発生しました: deleteReply failed")],
+        [
+          "followUp",
+          ephemeralError("コマンドの実行中にエラーが発生しました: deleteReply failed 1"),
+        ],
       ]);
       expect(metrics.snapshot().counters["command.errors"]).toBe(1);
     });
+  });
+
+  test("公開の応答を消し直すことにも失敗したら、記録だけを残して外へ投げない", async () => {
+    await withHandler(async ({ context, execute }) => {
+      addReceiver(context);
+
+      const calls = await execute({
+        subcommand: "add",
+        strings: { account: "example", media: "unknown" },
+        failures: { deleteReply: 2 },
+      });
+
+      expect(calls.map(([method]) => method)).toEqual(["deferReply", "deleteReply", "deleteReply"]);
+      expect(getRecentLogs({ level: "error" })).toEqual([
+        expect.stringMatching(/\[ERROR\] Command execution failed .*deleteReply failed 1/),
+        expect.stringMatching(/\[ERROR\] Failed to send error message .*deleteReply failed 2/),
+      ]);
+    });
+  });
+
+  test("公開の応答を確保できなかった add は、登録を始めずに本人だけに知らせる", async () => {
+    let configured = 0;
+    await withHandler(
+      async ({ context, execute }) => {
+        addReceiver(context);
+
+        expect(
+          await execute({
+            subcommand: "add",
+            strings: { account: "example" },
+            failures: { deferReply: 1 },
+          }),
+        ).toEqual([
+          ["deferReply"],
+          ["reply", ephemeralError("コマンドの実行中にエラーが発生しました: deferReply failed 1")],
+        ]);
+        expect(context.routes.listByGuild("g1")).toEqual([]);
+      },
+      async () => {
+        configured += 1;
+        throw new Error("X 側の設定を始めた");
+      },
+    );
+    expect(configured).toBe(0);
   });
 
   test("account が欠けた実行は、公開の応答を確保する前に例外として知らせる", async () => {

@@ -14,13 +14,15 @@ import {
 import { hmacSha256Hex } from "../src/http/hmac";
 import { clearRecentLogs, logger } from "../src/utils/logger";
 import { generateClientTransactionId } from "../src/x/clientTransactionId";
-import { xSnowflakeTimestampMs } from "../src/x/snowflake";
 import {
   addReceiver,
   addTarget,
   createTestContext,
   enqueueDelivery,
+  postIdAt,
+  queryPlan,
   recentPostId,
+  recordSql,
 } from "./helpers/database";
 
 const SECRET = "test-admin-secret";
@@ -200,26 +202,21 @@ describe("admin endpoints", () => {
   test.each(AUDIT_LISTS)("$op は時刻の索引で先頭と続きのページを読む", (spec) => {
     const context = createTestContext();
     try {
-      const query = context.db.query.bind(context.db);
       const pages: Array<TimePage | undefined> = [
         undefined,
         { until: TIE_TIME },
         { until: TIE_TIME, before: 10 },
       ];
-      const issued: string[] = [];
-      context.db.query = (sql: string) => {
-        issued.push(sql);
-        return query(sql);
-      };
       for (const page of pages) {
         const limit = 10;
-        executeAdminRead(context, { op: spec.op, limit, errorsOnly: false, page });
-        const plan = query(`EXPLAIN QUERY PLAN ${issued.at(-1)!}`).all({
+        const issued = recordSql(context.db, () =>
+          executeAdminRead(context, { op: spec.op, limit, errorsOnly: false, page }),
+        );
+        const details = queryPlan(context.db, issued.at(-1)!, {
           limit,
           ...spec.bindings,
           ...page,
-        }) as Array<{ detail: string }>;
-        const details = plan.map(({ detail }) => detail);
+        });
         expect(details.some((detail) => /^SCAN \S+$/.test(detail))).toBe(false);
         expect(details.filter((detail) => detail.includes(spec.index))).toHaveLength(
           page?.before === undefined ? 1 : 2,
@@ -235,7 +232,7 @@ describe("admin endpoints", () => {
     }
   });
 
-  test.each(AUDIT_LISTS)("$op は無効な until と before を 400 にする", async ({ op }) => {
+  test.each(AUDIT_LISTS)("$op は無効な limit、until、before を 400 にする", async ({ op }) => {
     const router = createAdminRouter({
       adminApiSecret: SECRET,
       read: () => {
@@ -250,11 +247,48 @@ describe("admin endpoints", () => {
       expect(result.status).toBe(400);
       expect(await result.json()).toEqual({ error });
     };
+    for (const raw of ["", "0", "1.5", "1001", "invalid"]) {
+      await check(`limit=${raw}&until=invalid`, "Invalid limit");
+    }
     await check("until=invalid", "Invalid until");
     await check("before=1", "before requires until");
     for (const raw of ["", "1.5", "-1", "9007199254740992", "invalid"]) {
       await check(`until=${TIE_TIME}&before=${raw}`, "Invalid before");
     }
+  });
+
+  test("deliveries の status と logs の level は、決まった値だけを受け付ける", async () => {
+    const requests: AdminReadRequest[] = [];
+    const router = createAdminRouter({
+      adminApiSecret: SECRET,
+      read: async (request) => {
+        requests.push(request);
+        return { status: 200, body: "{}", headers: {} };
+      },
+      receiverStatuses: () => [],
+    });
+    const get = async (query: string) =>
+      await router(await signedRequest(`http://localhost:3000/admin/${query}`));
+    for (const status of ["sent", "failed", "skipped_duplicate"] as const) {
+      expect((await get(`deliveries?limit=1000&status=${status}`)).status).toBe(200);
+      expect(requests.at(-1)).toEqual({
+        op: "deliveries",
+        limit: 1_000,
+        status,
+      });
+    }
+    for (const level of ["debug", "info", "warn", "error"]) {
+      expect((await get(`logs?level=${level}`)).status).toBe(200);
+    }
+    for (const raw of ["", "SENT", "bogus"]) {
+      const status = await get(`deliveries?status=${raw}`);
+      expect(status.status).toBe(400);
+      expect(await status.json()).toEqual({ error: "Invalid status" });
+      const level = await get(`logs?level=${raw}`);
+      expect(level.status).toBe(400);
+      expect(await level.json()).toEqual({ error: "Invalid level" });
+    }
+    expect(requests).toHaveLength(3);
   });
 
   test("until の時差の + をクエリにそのまま書くと空白に復号されるが、+ に戻して同じ時刻として読む", async () => {
@@ -445,7 +479,9 @@ describe("admin endpoints", () => {
       });
 
       const receivers = await router(await signedRequest(`${base}/admin/receivers`));
-      expect(JSON.stringify(await receivers.json())).not.toContain("csrf");
+      const receiversBody = await receivers.text();
+      expect(JSON.parse(receiversBody)).toMatchObject({ receivers: [{ label: "receiver-a" }] });
+      expect(receiversBody).not.toContain("csrf");
 
       expect((await router(await signedRequest(`${base}/admin/observations?limit=0`))).status).toBe(
         400,
@@ -487,7 +523,8 @@ describe("admin endpoints", () => {
       }).route;
       context.routes.add({ targetId: other, guildId: "g", channelId: "c3" });
       const originalId = recentPostId(-60_000);
-      const repostId = recentPostId();
+      const postedAtMs = Date.now();
+      const repostId = postIdAt(new Date(postedAtMs).toISOString());
       const frameId = context.notifications.insertFrame({
         receiverId: receiver,
         receivedAt: "2026-10-17T00:00:00.000Z",
@@ -575,9 +612,7 @@ describe("admin endpoints", () => {
         routes: Array<{ channelId: string; queue: unknown[] }>;
       };
       expect(body.postIds.map((entry) => entry.postId)).toEqual([originalId, repostId]);
-      expect(body.postIds[1]?.postedAt).toBe(
-        new Date(xSnowflakeTimestampMs(repostId) ?? 0).toISOString(),
-      );
+      expect(body.postIds[1]?.postedAt).toBe(new Date(postedAtMs).toISOString());
       expect(body.notifications).toHaveLength(1);
       expect(body.observations).toMatchObject({
         count: 2,
