@@ -10,6 +10,7 @@ import { isLinkDomain } from "../../db/repositories/guildSettings";
 import { isMediaFilter } from "../../mediaFilter";
 import { POST_KINDS, type RouteKinds } from "../../postKinds";
 import { WatchServiceError, type WatchService } from "../../services/watchService";
+import { errorText } from "../../utils/errorText";
 import { logger } from "../../utils/logger";
 import { metrics } from "../../utils/metrics";
 import {
@@ -37,7 +38,7 @@ export function createInteractionCreateHandler(
       const message =
         error instanceof WatchServiceError
           ? error.message
-          : `コマンドの実行中にエラーが発生しました: ${error instanceof Error ? error.message : String(error)}`;
+          : `コマンドの実行中にエラーが発生しました: ${errorText(error)}`;
       logger.error("Command execution failed", { error });
       try {
         await respondError(interaction, message);

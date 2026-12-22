@@ -8,16 +8,14 @@ import type {
 import type { TargetRecord, TargetRepository } from "../db/repositories/targets";
 import { mediaTypesFromJson } from "../mediaFilter";
 import { kindsFromTypesJson } from "../postKinds";
-import {
-  type DeliveryResult,
-  type DeliveryService,
-  xSnowflakeTimestampMs,
-} from "../services/deliveryService";
+import type { DeliveryResult, DeliveryService } from "../services/deliveryService";
+import { errorText } from "../utils/errorText";
 import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
 import { AdaptivePollScheduler, type PollCompletion } from "../x/adaptivePollScheduler";
 import type { InternalTimelinePost, XInternalGraphqlClient } from "../x/internalGraphql";
+import { xSnowflakeTimestampMs } from "../x/snowflake";
 
 const IDLE_WAIT_MS = 30_000;
 /** 待機を刻む上限。担当替えを取り込むまでの最大の遅れになる。 */
@@ -134,7 +132,7 @@ export class InternalPollCollector {
         } catch (error) {
           // 保存や配信で例外が出ても収集ループは止めない。
           metrics.increment("internal.poll_errors");
-          this.status.lastError = error instanceof Error ? error.message : String(error);
+          this.status.lastError = errorText(error);
           logger.error("Internal poll failed", {
             receiver: this.deps.receiverLabel,
             target: target.handle,

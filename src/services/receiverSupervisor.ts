@@ -11,6 +11,7 @@ import type { ReceiverRecord, ReceiverRepository } from "../db/repositories/rece
 import type { TargetRepository } from "../db/repositories/targets";
 import { InternalPollCollector, type InternalPollStatus } from "../pipeline/internalPollCollector";
 import { WebPushPipeline } from "../pipeline/webpushPipeline";
+import { errorText } from "../utils/errorText";
 import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
@@ -333,7 +334,7 @@ export class ReceiverSupervisor {
           this.recordAuthOutcome(entry, "ok");
         }
       } catch (error) {
-        entry.status.lastError = error instanceof Error ? error.message : String(error);
+        entry.status.lastError = errorText(error);
         logger.error("Receiver provisioning failed; retrying later", {
           receiver: receiver.label,
           error,
@@ -449,7 +450,7 @@ export class ReceiverSupervisor {
         requestSummaryJson: summary,
         responseStatus: result?.status ?? null,
         responseText: result?.responseText ?? null,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorText(error),
       });
       throw error;
     }
@@ -500,10 +501,7 @@ export class ReceiverSupervisor {
               this.recordAuthOutcome(entry, "ok");
             }
           } catch (registrationError) {
-            entry.status.lastError =
-              registrationError instanceof Error
-                ? registrationError.message
-                : String(registrationError);
+            entry.status.lastError = errorText(registrationError);
             logger.error("Re-registration failed", {
               receiver: receiver.label,
               error: registrationError,
@@ -514,7 +512,7 @@ export class ReceiverSupervisor {
           continue;
         }
         metrics.increment("autopush.disconnections");
-        entry.status.lastError = error instanceof Error ? error.message : String(error);
+        entry.status.lastError = errorText(error);
         logger.warn("AutoPush disconnected", {
           receiver: receiver.label,
           retryMs: reconnectDelay,

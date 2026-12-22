@@ -1,3 +1,4 @@
+import { isObject } from "../utils/isObject";
 import { type XSessionCredentials, xSessionHeaders } from "./credentials";
 import { requestSignal } from "./requestSignal";
 
@@ -205,8 +206,4 @@ async function request(
     );
   }
   return responseText;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }

@@ -7,13 +7,12 @@ import {
   type AutopushNotification,
   type AutopushServerMessage,
   type AutopushSession,
+  type NotificationAckCode,
 } from "./protocol";
 
 const RESPONSE_TIMEOUT_MS = 10_000;
 const APPLICATION_PING_INTERVAL_MS = 4 * 60_000;
 const WEBSOCKET_PING_INTERVAL_MS = 150_000;
-
-export type NotificationAckCode = 100 | 101 | 102;
 
 export interface AutopushTransport {
   send(text: string): void;
