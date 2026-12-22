@@ -1,5 +1,5 @@
-import type { LinkDomain } from "../db/repositories/guildSettings";
 import type { RouteWithTarget } from "../db/repositories/routes";
+import type { LinkDomain } from "../linkDomain";
 import { MEDIA_FILTER_LABELS, type MediaFilter } from "../mediaFilter";
 import { POST_KIND_LABELS, POST_KINDS, type RouteKinds } from "../postKinds";
 

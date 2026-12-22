@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { DeliveryService, rewritePostUrl } from "../src/services/deliveryService";
+import { rewritePostUrl } from "../src/linkDomain";
+import { DeliveryService } from "../src/services/deliveryService";
 import { WatchService } from "../src/services/watchService";
 import { addTarget, createRecordingSender, createTestContext } from "./helpers/database";
 
