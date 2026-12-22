@@ -5,7 +5,7 @@ import {
   parseTransactionPairs,
   type TransactionPair,
 } from "./clientTransactionId";
-import { normalizeBearer, type XSessionCredentials } from "./credentials";
+import { type XSessionCredentials, xSessionHeaders } from "./credentials";
 
 const API_DOCUMENT_URL =
   "https://raw.githubusercontent.com/fa0311/TwitterInternalAPIDocument/refs/heads/develop/docs/json/API.json";
@@ -262,16 +262,10 @@ export class XInternalGraphqlClient {
       transactionId = await generateClientTransactionId("GET", url.pathname, pair);
       const response = await this.fetchImplementation(url, {
         headers: {
+          ...xSessionHeaders(this.credentials),
           Accept: "application/json",
-          Authorization: normalizeBearer(this.credentials.bearerToken),
-          Cookie: `auth_token=${this.credentials.authToken}; ct0=${this.credentials.csrfToken}`,
-          Origin: "https://x.com",
           Referer: input.referer,
           "x-client-transaction-id": transactionId,
-          "x-csrf-token": this.credentials.csrfToken,
-          "x-twitter-active-user": "yes",
-          "x-twitter-auth-type": "OAuth2Session",
-          "x-twitter-client-language": "ja",
         },
         signal: AbortSignal.timeout(20_000),
       });
