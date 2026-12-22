@@ -246,6 +246,8 @@ export class InternalPollCollector {
         isTargetAuthor: post.authorUserId === target.userId ? 1 : 0,
       })),
     );
+    // Discord への送信を待つ間に /watch add が確認した新しい名前を、取得したときの名前で戻さない。
+    this.refreshNames(target, result.posts);
     const saveBacklogProgress = (): void => this.saveBacklogProgress(target, mode, result);
     let deliveryResult = { sent: 0, failed: 0, skipped: 0, filtered: 0, suppressed: 0 };
     if (this.deps.delivery === null) {
@@ -260,7 +262,6 @@ export class InternalPollCollector {
         ...(mode.kind === "backfill" ? { notBefore: mode.notBefore } : {}),
       });
     }
-    this.refreshNames(target, result.posts);
     return {
       target: target.handle,
       observationId: stored.observationId,

@@ -8,6 +8,7 @@ import type { MediaFilter } from "../mediaFilter";
 import type { RouteKinds } from "../postKinds";
 import { errorText } from "../utils/errorText";
 import { logger } from "../utils/logger";
+import { TargetUserMismatchError } from "../x/targetNotifications";
 import type { ReceiverSupervisor } from "./receiverSupervisor";
 
 export interface WatchAddInput {
@@ -44,8 +45,9 @@ export function watchTargetValue(userId: string): string {
   return `user:${userId}`;
 }
 
+/** 候補の値のほか、Bot が応答に出すユーザー ID の URL も貼り戻せるようにする。 */
 function parseWatchTargetValue(value: string): string | null {
-  return /^user:(\d+)$/.exec(value.trim())?.[1] ?? null;
+  return /^(?:user:|https:\/\/x\.com\/i\/user\/)(\d+)$/.exec(value.trim())?.[1] ?? null;
 }
 
 /** 候補の名前。同じユーザー名の候補が並ぶときだけ、区別のためにユーザー ID を添える。 */
@@ -54,7 +56,7 @@ export function watchTargetLabel(suggestion: WatchSuggestion): string {
   return `@${suggestion.handle}${id} (${suggestion.displayName})`;
 }
 
-const WATCH_TARGET_LABEL = /^(@?[a-z0-9_]{1,15})(?: \[(\d+)\])? \(.+\)$/i;
+const WATCH_TARGET_LABEL = /^(@?[a-z0-9_]{1,15})(?: \[(\d+)\])? \((.+)\)$/i;
 
 export interface WatchSuggestion {
   userId: string;
@@ -130,6 +132,7 @@ export class WatchService {
           handle,
           error,
         });
+        if (error instanceof TargetUserMismatchError) break;
       }
     }
     throw new WatchServiceError(`X 側の設定に失敗しました: ${errorText(lastError)}`);
@@ -181,13 +184,16 @@ export class WatchService {
     const userId = parseWatchTargetValue(value) ?? label?.[2] ?? null;
     if (userId !== null) return this.targets.getByUserId(userId);
     const matched = this.targets.listByHandle(label?.[1] ?? value);
+    const [target] = matched;
+    if (target === undefined) return null;
     // 指定したチャンネルに片方の投稿先しか無くても決めない。もう一方を外すつもりの入力かもしれないため。
-    if (matched.length > 1) {
+    // 前に表示された候補の名前と表示名が違えば、同じユーザー名を今は別のアカウントが使っているかもしれない。
+    if (matched.length > 1 || (label !== null && label[3] !== target.displayName)) {
       throw new WatchServiceError(
-        `@${matched[0]!.handle} の監視対象が複数あるので、外しませんでした。候補から選んでください。`,
+        `@${target.handle} の監視対象を 1 つに決められないので、外しませんでした。候補から選んでください。`,
       );
     }
-    return matched[0] ?? null;
+    return target;
   }
 
   list(guildId: string): RouteWithTarget[] {

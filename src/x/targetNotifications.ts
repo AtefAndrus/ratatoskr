@@ -65,6 +65,9 @@ export interface ConfigureTargetResult {
   after: TargetNotificationState;
 }
 
+/** 設定しようとしたユーザー名を、別のアカウントが使っている。ほかの受信アカウントで試しても変わらない。 */
+export class TargetUserMismatchError extends Error {}
+
 /**
  * ユーザー名は別のアカウントに移ることがあるので、`expectedUserId` があれば変更の前に照合する。
  * 変更の後の確認でも、変更したアカウントを引き直せていることを照合する。
@@ -129,7 +132,7 @@ export async function configureTargetNotifications(
 
 function assertSameUser(state: TargetNotificationState, userId: string): void {
   if (state.userId === userId) return;
-  throw new Error(
+  throw new TargetUserMismatchError(
     `@${state.handle} は、別の X アカウントが使っています。監視対象のアカウント名が変わった可能性があります。`,
   );
 }

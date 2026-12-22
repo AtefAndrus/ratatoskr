@@ -5,14 +5,19 @@ import type { ReceiverRecord } from "../src/db/repositories/receivers";
 import type { NewTarget } from "../src/db/repositories/targets";
 import { applyMigrations, SCHEMA_VERSION } from "../src/db/schema";
 import { InternalPollCollector } from "../src/pipeline/internalPollCollector";
+import { DeliveryService } from "../src/services/deliveryService";
 import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
 import { WatchService } from "../src/services/watchService";
 import { AdaptivePollScheduler } from "../src/x/adaptivePollScheduler";
 import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
-import { configureTargetNotifications } from "../src/x/targetNotifications";
+import {
+  configureTargetNotifications,
+  TargetUserMismatchError,
+} from "../src/x/targetNotifications";
 import {
   addReceiver,
   addTarget,
+  createRecordingSender,
   createTestContext,
   enqueueDelivery,
   type TestContext,
@@ -138,6 +143,45 @@ describe("前の持ち主が監視対象に残っているユーザー名の /wa
     });
   });
 
+  test("前に表示された候補の名前と表示名が違えば外さず、同じなら外す", async () => {
+    await withService(async ({ context, service }) => {
+      addTarget(context, { ...FORMER, handle: "renamed" });
+      const current = addTarget(context, CURRENT);
+      context.routes.add({ targetId: current, guildId: "g", channelId: "c" });
+
+      expect(() => service.remove({ handle: "@shared (前の持ち主)", channelId: "c" })).toThrow(
+        "候補から選んでください",
+      );
+      expect(service.remove({ handle: "@shared (今の持ち主)", channelId: "c" })).toMatchObject({
+        removed: true,
+        ...CURRENT,
+      });
+    });
+  });
+
+  test("応答に出すユーザー ID の URL を貼り戻せる", async () => {
+    await withService(async ({ context, service, requests }) => {
+      addTarget(context, FORMER);
+      const url = "https://x.com/i/user/1";
+
+      await service.add({ handle: url, guildId: "g", channelId: "c" });
+
+      expect(requests).toEqual([{ handle: "shared", expectedUserId: "1" }]);
+    });
+  });
+
+  test("ユーザー名を別のアカウントが使っていれば、ほかの受信アカウントで試さない", async () => {
+    await withService(async ({ context, service, requests, failWith }) => {
+      addReceiver(context, "b");
+      failWith(new TargetUserMismatchError("別のアカウント"));
+
+      await expect(service.add({ handle: "shared", guildId: "g", channelId: "c" })).rejects.toThrow(
+        "X 側の設定に失敗しました: 別のアカウント",
+      );
+      expect(requests).toHaveLength(1);
+    });
+  });
+
   test("保存に失敗したら、何も残さず、ほかの受信アカウントでやり直さず、X 側の失敗と分けて知らせる", async () => {
     await withService(async ({ context, service, requests }) => {
       addReceiver(context, "b");
@@ -230,56 +274,74 @@ describe("X 側の設定でのユーザー ID の照合", () => {
 });
 
 describe("同じユーザー名の監視対象の定期の取得", () => {
-  test("両方を取得し、応答にある本人の投稿からユーザー名を更新する", async () => {
-    const context = createTestContext();
+  test("名前が重なったままでも両方を取得する", async () => {
+    const { context, polled } = await pollBoth("shared");
+    context.db.close();
+
+    expect(polled.toSorted()).toEqual(["1", "2"]);
+  });
+
+  test("Discord への送信を待つ前に、応答にある本人の投稿からユーザー名を更新する", async () => {
+    const handlesAtDelivery: string[] = [];
+    const { context } = await pollBoth("Renamed", (target) => handlesAtDelivery.push(target));
     try {
-      const receiverId = addReceiver(context);
-      const former = addTarget(context, FORMER);
-      const current = addTarget(context, CURRENT);
-      const controller = new AbortController();
-      const polled: string[] = [];
-      const collector = new InternalPollCollector({
-        receiverId,
-        receiverLabel: "receiver-a",
-        client: {
-          async fetchUserTweetsAndReplies({ userId }) {
-            polled.push(userId);
-            if (new Set(polled).size === 2 || polled.length > 4) controller.abort();
-            return timelineResult({
-              posts: [
-                timelinePost({ postId: `9${userId}`, authorUserId: "9", authorHandle: "other" }),
-                timelinePost({
-                  postId: userId,
-                  authorUserId: userId,
-                  authorHandle: userId === "1" ? "Renamed" : "shared",
-                  authorDisplayName: userId === "1" ? "前の持ち主" : "今の持ち主",
-                }),
-              ],
-            });
-          },
-        },
-        targets: context.targets,
-        observations: context.observations,
-        backlog: context.backlog,
-        delivery: null,
-        selectTargets: (targets) => targets,
-        scheduler: new AdaptivePollScheduler([], Date.now(), {
-          minimumRequestSpacingMs: 1,
-          activeIntervalMs: 50,
-          quietIntervalsMs: [50],
-        }),
-      });
-
-      await collector.run(controller.signal);
-
-      expect(polled.toSorted()).toEqual(["1", "2"]);
-      expect(context.targets.getById(former)).toMatchObject({ ...FORMER, handle: "renamed" });
-      expect(context.targets.getById(current)).toMatchObject(CURRENT);
+      expect(handlesAtDelivery.toSorted()).toEqual(["renamed", "shared"]);
+      expect(context.targets.listAll()).toMatchObject([{ ...FORMER, handle: "renamed" }, CURRENT]);
     } finally {
       context.db.close();
     }
   });
 });
+
+/** 前の持ち主の投稿者名を `formerHandle` にして、2 つの監視対象を 1 回ずつ取得する。 */
+async function pollBoth(
+  formerHandle: string,
+  onDelivery: (handle: string) => void = () => undefined,
+): Promise<{ context: TestContext; polled: string[] }> {
+  const context = createTestContext();
+  const receiverId = addReceiver(context);
+  for (const owner of [FORMER, CURRENT]) addTarget(context, owner);
+  const controller = new AbortController();
+  const polled: string[] = [];
+  const delivery = new DeliveryService(context.routes, context.deliveries, createRecordingSender());
+  spyOn(delivery, "deliverBatch").mockImplementation(async ([post]) => {
+    onDelivery(context.targets.getById(post!.targetId)!.handle);
+    return { sent: 0, failed: 0, skipped: 0, filtered: 0 };
+  });
+  const collector = new InternalPollCollector({
+    receiverId,
+    receiverLabel: "receiver-a",
+    client: {
+      async fetchUserTweetsAndReplies({ userId }) {
+        polled.push(userId);
+        if (new Set(polled).size === 2 || polled.length > 4) controller.abort();
+        return timelineResult({
+          posts: [
+            timelinePost({ postId: `9${userId}`, authorUserId: "9", authorHandle: "other" }),
+            timelinePost({
+              postId: userId,
+              authorUserId: userId,
+              authorHandle: userId === "1" ? formerHandle : "shared",
+              authorDisplayName: userId === "1" ? "前の持ち主" : "今の持ち主",
+            }),
+          ],
+        });
+      },
+    },
+    targets: context.targets,
+    observations: context.observations,
+    backlog: context.backlog,
+    delivery,
+    selectTargets: (targets) => targets,
+    scheduler: new AdaptivePollScheduler([], Date.now(), {
+      minimumRequestSpacingMs: 1,
+      activeIntervalMs: 50,
+      quietIntervalsMs: [50],
+    }),
+  });
+  await collector.run(controller.signal);
+  return { context, polled };
+}
 
 /** 移行の前のバージョンで、すべての表に行がある DB。 */
 function databaseBeforeMigration(): Database {
@@ -373,12 +435,14 @@ async function withService(
     context: TestContext;
     service: WatchService;
     requests: Array<{ handle: string; expectedUserId: string | undefined }>;
+    failWith: (error: Error) => void;
   }) => Promise<void>,
 ): Promise<void> {
   const context = createTestContext();
   try {
     addReceiver(context, "a");
     const requests: Array<{ handle: string; expectedUserId: string | undefined }> = [];
+    let failure: Error | null = null;
     const supervisor = {
       async configureTarget(
         _receiver: ReceiverRecord,
@@ -386,13 +450,17 @@ async function withService(
         options: { expectedUserId?: string } = {},
       ): Promise<NewTarget> {
         requests.push({ handle, expectedUserId: options.expectedUserId });
+        if (failure !== null) throw failure;
         return options.expectedUserId === FORMER.userId ? FORMER : CURRENT;
       },
       requestReconcile: () => undefined,
     };
     const { receivers, targets, routes, guildSettings } = context;
     const service = new WatchService(receivers, targets, routes, supervisor, guildSettings);
-    await run({ context, service, requests });
+    const failWith = (error: Error): void => {
+      failure = error;
+    };
+    await run({ context, service, requests, failWith });
   } finally {
     context.db.close();
   }
