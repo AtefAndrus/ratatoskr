@@ -180,10 +180,14 @@ describe("投稿種別のフィルタ", () => {
           targetId: target,
           postId: "2",
           postUrl: "unknown",
-          kinds: failingResolver,
+          kinds: async () => {
+            resolutions += 1;
+            return await failingResolver();
+          },
           mediaTypes: [],
         }),
       ).toEqual({ sent: 3, failed: 0, skipped: 0, filtered: 0 });
+      expect(resolutions).toBe(2);
     } finally {
       context.db.close();
     }

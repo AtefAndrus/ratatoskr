@@ -97,9 +97,9 @@ describe("DeliveryService", () => {
     metrics.reset();
     try {
       const targetId = addTarget(context, { handle: "example" });
-      for (const channelId of ["c1", "c2"]) {
-        context.routes.add({ targetId, guildId: "g", channelId });
-      }
+      const routeIds = ["c1", "c2"].map(
+        (channelId) => context.routes.add({ targetId, guildId: "g", channelId }).route.id,
+      );
       const service = new DeliveryService(
         context.routes,
         context.deliveries,
@@ -129,7 +129,12 @@ describe("DeliveryService", () => {
         filtered: 0,
       });
 
-      expect(context.deliveries.listRecent(10, "skipped_duplicate")).toHaveLength(2);
+      expect(
+        context.deliveries
+          .listRecent(10, "skipped_duplicate")
+          .map((delivery) => delivery.routeId)
+          .toSorted((a, b) => a - b),
+      ).toEqual(routeIds);
       expect(metrics.snapshot().counters["delivery.skipped_duplicate"]).toBe(2);
     } finally {
       metrics.reset();
@@ -158,6 +163,8 @@ describe("DeliveryService", () => {
 
       await expect(
         service.deliverBatch([post("1"), post("2")], new Date().toISOString(), () => {
+          expect(context.deliveries.queueCounts().pending).toBe(1);
+          expect(context.deliveries.listRecent(10, "skipped_duplicate")).toHaveLength(1);
           throw new Error("save failed");
         }),
       ).rejects.toThrow("save failed");

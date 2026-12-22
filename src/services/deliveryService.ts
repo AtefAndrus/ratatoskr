@@ -131,7 +131,7 @@ export class DeliveryService {
     for (const post of posts) {
       const { reobserved, queueInputs, filtered } = await this.prepare(post, attemptedAt);
       result.filtered += filtered;
-      candidates.push(...queueInputs.map((input) => ({ input, reobserved })));
+      for (const input of queueInputs) candidates.push({ input, reobserved });
     }
     const enqueued: Array<{ id: number; routeId: number; postId: string }> = [];
     let recordedDuplicates = 0;
@@ -323,26 +323,23 @@ class KindsResolver {
   constructor(private readonly source: PostKindsSource) {}
 
   async isAllowed(routeKinds: RouteKinds): Promise<boolean> {
-    if (this.treatsPostAndQuoteAlike(routeKinds)) return routeKinds.posts;
-    return isKindAllowed(routeKinds, await this.resolve());
+    if (typeof this.source !== "function") return isKindAllowed(routeKinds, this.source);
+    if (routeKinds.posts === routeKinds.quotes) return routeKinds.posts;
+    return isKindAllowed(routeKinds, await this.resolve(this.source));
   }
 
   async forQueue(routeKinds: RouteKinds): Promise<readonly PostKind[]> {
-    if (this.treatsPostAndQuoteAlike(routeKinds)) return ["posts", "quotes"];
-    return await this.resolve();
-  }
-
-  private treatsPostAndQuoteAlike(routeKinds: RouteKinds): boolean {
-    return typeof this.source === "function" && routeKinds.posts === routeKinds.quotes;
-  }
-
-  private async resolve(): Promise<readonly PostKind[]> {
     if (typeof this.source !== "function") return this.source;
-    this.resolved ??= this.source().catch((error: unknown) => {
+    if (routeKinds.posts === routeKinds.quotes) return ["posts", "quotes"];
+    return await this.resolve(this.source);
+  }
+
+  private resolve(source: () => Promise<readonly PostKind[]>): Promise<readonly PostKind[]> {
+    this.resolved ??= source().catch((error: unknown) => {
       logger.warn("Post kind resolution failed; treating as post or quote", { error });
       return ["posts", "quotes"] as const;
     });
-    return await this.resolved;
+    return this.resolved;
   }
 }
 
