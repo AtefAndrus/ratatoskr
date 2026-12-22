@@ -73,11 +73,10 @@ export interface NewObservationPost {
   isTargetAuthor: number;
 }
 
-export interface NewTargetPost {
+export interface StoredTargetPost {
   id: number;
   postId: string;
   createdAt: string | null;
-  authorHandle: string | null;
   typesJson: string;
   referencedPostIdsJson: string;
   referencedAuthorHandle: string | null;
@@ -135,8 +134,7 @@ export class InternalGraphqlRepository {
     newPostCount: number;
     postCount: number;
     targetPostCount: number;
-    newTargetPosts: NewTargetPost[];
-    targetPosts: NewTargetPost[];
+    targetPosts: StoredTargetPost[];
   } {
     const insertObservation = this.db.query(
       `INSERT INTO internal_graphql_observations (
@@ -183,8 +181,7 @@ export class InternalGraphqlRepository {
       const inserted = insertObservation.get({ ...observation }) as { id: number };
       let newPostCount = 0;
       let targetPostCount = 0;
-      const newTargetPosts: NewTargetPost[] = [];
-      const targetPosts: NewTargetPost[] = [];
+      const targetPosts: StoredTargetPost[] = [];
       for (const post of posts) {
         const isNew = hasSeenPost(post.postId) ? 0 : 1;
         targetPostCount += post.isTargetAuthor;
@@ -199,19 +196,16 @@ export class InternalGraphqlRepository {
           isNew,
         }) as { id: number };
         if (post.isTargetAuthor === 1) {
-          const targetPost = {
+          targetPosts.push({
             id: storedPost.id,
             postId: post.postId,
             createdAt: post.createdAt,
-            authorHandle: post.authorHandle,
             typesJson: post.typesJson,
             referencedPostIdsJson: post.referencedPostIdsJson,
             referencedAuthorHandle: post.referencedAuthorHandle,
             mediaTypesJson: post.mediaTypesJson,
             isNew: isNew === 1,
-          };
-          targetPosts.push(targetPost);
-          if (isNew === 1) newTargetPosts.push(targetPost);
+          });
         }
       }
       this.db
@@ -231,7 +225,6 @@ export class InternalGraphqlRepository {
         newPostCount,
         postCount: posts.length,
         targetPostCount,
-        newTargetPosts,
         targetPosts,
       };
     })();
@@ -347,14 +340,5 @@ export class InternalGraphqlRepository {
       )
       .all({ ...params, limit }) as PostSightingView[];
     return { ...summary, sightings };
-  }
-
-  latestFetchedAt(receiverId: number): string | null {
-    const row = this.db
-      .query(
-        "SELECT max(fetched_at) AS fetchedAt FROM internal_graphql_observations WHERE receiver_id = $receiverId",
-      )
-      .get({ receiverId }) as { fetchedAt: string | null };
-    return row.fetchedAt;
   }
 }

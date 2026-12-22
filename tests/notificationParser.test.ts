@@ -13,7 +13,6 @@ describe("X通知の解析", () => {
       authorHandle: "cloudflare",
       notificationPostId: "12345",
       notificationTitle: null,
-      targetHandle: null,
     });
   });
 
@@ -36,7 +35,6 @@ describe("X通知の解析", () => {
       authorHandle: "doorfumi2018",
       notificationPostId: "2095104502278005216",
       notificationTitle: "ライブドアニュース",
-      targetHandle: null,
     });
   });
 

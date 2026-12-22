@@ -8,7 +8,7 @@ export interface XSessionCredentials {
 export const X_WEB_BEARER_TOKEN =
   "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
 
-export function normalizeBearer(value: string): string {
+function normalizeBearer(value: string): string {
   const trimmed = value.trim();
   return /^Bearer /i.test(trimmed) ? trimmed : `Bearer ${trimmed}`;
 }

@@ -7,8 +7,6 @@ export const POST_KINDS: readonly PostKind[] = ["posts", "quotes", "reposts", "r
 
 export type RouteKinds = Record<PostKind, boolean>;
 
-export const ALL_KINDS: RouteKinds = { posts: true, quotes: true, reposts: true, replies: true };
-
 export const POST_KIND_LABELS: Record<PostKind, string> = {
   posts: "通常投稿",
   quotes: "引用",
@@ -42,10 +40,4 @@ export function kindsFromTypesJson(typesJson: string): PostKind[] {
 /** 投稿が持つ種別のどれかを経路が許可していれば送る (OR 条件)。 */
 export function isKindAllowed(routeKinds: RouteKinds, postKinds: readonly PostKind[]): boolean {
   return postKinds.some((kind) => routeKinds[kind]);
-}
-
-/** 一覧表示用。すべて許可なら「すべて」、そうでなければ除外している種別を並べる。 */
-export function describeKinds(kinds: RouteKinds): string {
-  const excluded = POST_KINDS.filter((kind) => !kinds[kind]).map((kind) => POST_KIND_LABELS[kind]);
-  return excluded.length === 0 ? "すべて" : `除外: ${excluded.join(", ")}`;
 }
