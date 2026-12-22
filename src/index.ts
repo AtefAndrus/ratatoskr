@@ -32,7 +32,7 @@ import { WatchService } from "./services/watchService";
 import { logger } from "./utils/logger";
 import { metrics } from "./utils/metrics";
 import { noteActivity, startStallWatch } from "./utils/stallWatch";
-import { InternalGraphqlConfigurationProvider } from "./x/internalGraphql";
+import { InternalGraphqlConfigurationProvider } from "./x/internalGraphqlConfiguration";
 
 async function bootstrap(): Promise<void> {
   // DB を開く処理や HTTP サーバーの起動前の停止も捉えるよう、最初に監視を始める。

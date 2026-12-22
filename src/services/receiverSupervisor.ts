@@ -17,8 +17,8 @@ import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
 import { waitFor } from "../utils/waitFor";
 import { generateWebPushKeys } from "../webpush/keys";
-import type { InternalGraphqlConfigurationProvider } from "../x/internalGraphql";
 import { XInternalGraphqlClient } from "../x/internalGraphql";
+import type { InternalGraphqlConfigurationProvider } from "../x/internalGraphqlConfiguration";
 import { registerXPushSubscription, XPushRegistrationError } from "../x/pushRegistration";
 import { configureTargetNotifications } from "../x/targetNotifications";
 import {

@@ -5,12 +5,9 @@ import {
   parseTransactionPairs,
   recoverTransactionVerification,
 } from "../src/x/clientTransactionId";
-import {
-  classifyTweetResult,
-  extractTimelinePage,
-  InternalGraphqlConfigurationProvider,
-  XInternalGraphqlClient,
-} from "../src/x/internalGraphql";
+import { XInternalGraphqlClient } from "../src/x/internalGraphql";
+import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
+import { classifyTweetResult, extractTimelinePage } from "../src/x/internalPosts";
 
 describe("X 内部 GraphQL", () => {
   test("timeline 直下の通常投稿・返信・引用・リポストを抽出する", () => {
