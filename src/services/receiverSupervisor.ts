@@ -8,7 +8,7 @@ import type { ExchangeRepository } from "../db/repositories/exchanges";
 import type { InternalGraphqlRepository } from "../db/repositories/internalGraphql";
 import type { NotificationRepository } from "../db/repositories/notifications";
 import type { ReceiverRecord, ReceiverRepository } from "../db/repositories/receivers";
-import type { TargetRepository } from "../db/repositories/targets";
+import type { NewTarget, TargetRepository } from "../db/repositories/targets";
 import { InternalPollCollector, type InternalPollStatus } from "../pipeline/internalPollCollector";
 import { WebPushPipeline } from "../pipeline/webpushPipeline";
 import { errorText } from "../utils/errorText";
@@ -135,7 +135,7 @@ export class ReceiverSupervisor {
     receiver: ReceiverRecord,
     handle: string,
     signal?: AbortSignal,
-  ): Promise<{ userId: string; handle: string; displayName: string }> {
+  ): Promise<NewTarget> {
     const result = await configureTargetNotifications(
       receiver.credentials,
       handle,
