@@ -5,7 +5,7 @@ import { AuthFailureTracker } from "../src/services/authFailureTracker";
 import { ensurePushSubscription } from "../src/services/pushSubscription";
 import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
 import { clearRecentLogs, getRecentLogs } from "../src/utils/logger";
-import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphql";
+import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
 import { XPushRegistrationError } from "../src/x/pushRegistration";
 import { addReceiver, createTestContext, type TestContext } from "./helpers/database";
 

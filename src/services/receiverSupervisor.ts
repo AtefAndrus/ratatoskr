@@ -16,8 +16,8 @@ import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
 import { waitFor } from "../utils/waitFor";
-import type { InternalGraphqlConfigurationProvider } from "../x/internalGraphql";
 import { XInternalGraphqlClient } from "../x/internalGraphql";
+import type { InternalGraphqlConfigurationProvider } from "../x/internalGraphqlConfiguration";
 import { configureTargetNotifications } from "../x/targetNotifications";
 import {
   type AuthAlert,

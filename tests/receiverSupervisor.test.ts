@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 
 import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
-import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphql";
+import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
 import { addReceiver, createTestContext, type TestContext } from "./helpers/database";
 
 const SUMMARY = '{"receiver":"receiver-a","handle":"example"}';
