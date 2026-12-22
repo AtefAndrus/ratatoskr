@@ -92,6 +92,94 @@ describe("DeliveryService", () => {
     }
   });
 
+  test("初めて見る重複は、経路ごとに記録して数える", async () => {
+    const context = createTestContext();
+    metrics.reset();
+    try {
+      const targetId = addTarget(context, { handle: "example" });
+      const routeIds = ["c1", "c2"].map(
+        (channelId) => context.routes.add({ targetId, guildId: "g", channelId }).route.id,
+      );
+      const service = new DeliveryService(
+        context.routes,
+        context.deliveries,
+        createRecordingSender(),
+      );
+      const post = (postId: string) => ({
+        source: "internal_graphql" as const,
+        sourceRecordId: 1,
+        targetId,
+        postId,
+        postUrl: `https://x.com/example/status/${postId}`,
+        kinds: ["posts"] as const,
+        mediaTypes: [],
+      });
+
+      expect(await service.deliverBatch([post("1")], new Date().toISOString())).toEqual({
+        sent: 2,
+        failed: 0,
+        skipped: 0,
+        filtered: 0,
+      });
+      expect(metrics.snapshot().counters["delivery.skipped_duplicate"]).toBeUndefined();
+      expect(await service.deliverBatch([post("1"), post("2")], new Date().toISOString())).toEqual({
+        sent: 2,
+        failed: 0,
+        skipped: 2,
+        filtered: 0,
+      });
+
+      expect(
+        context.deliveries
+          .listRecent(10, "skipped_duplicate")
+          .map((delivery) => delivery.routeId)
+          .toSorted((a, b) => a - b),
+      ).toEqual(routeIds);
+      expect(metrics.snapshot().counters["delivery.skipped_duplicate"]).toBe(2);
+    } finally {
+      metrics.reset();
+      context.db.close();
+    }
+  });
+
+  test("投入と一緒に行う保存が失敗したら、投入も重複の記録も残さず、送らない", async () => {
+    const context = createTestContext();
+    metrics.reset();
+    try {
+      const targetId = addTarget(context, { handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      const sender = createRecordingSender();
+      const service = new DeliveryService(context.routes, context.deliveries, sender);
+      const post = (postId: string) => ({
+        source: "internal_graphql" as const,
+        sourceRecordId: 1,
+        targetId,
+        postId,
+        postUrl: `https://x.com/example/status/${postId}`,
+        kinds: ["posts"] as const,
+        mediaTypes: [],
+      });
+      await service.deliver(post("1"));
+
+      await expect(
+        service.deliverBatch([post("1"), post("2")], new Date().toISOString(), () => {
+          expect(context.deliveries.queueCounts().pending).toBe(1);
+          expect(context.deliveries.listRecent(10, "skipped_duplicate")).toHaveLength(1);
+          throw new Error("save failed");
+        }),
+      ).rejects.toThrow("save failed");
+
+      expect(context.deliveries.queueCounts()).toEqual({ pending: 0, sending: 0, failed: 0 });
+      expect(context.deliveries.listRecent(10, "skipped_duplicate")).toEqual([]);
+      expect(metrics.snapshot().counters["delivery.skipped_duplicate"]).toBeUndefined();
+      expect(sender.sent).toEqual(["c:https://x.com/example/status/1"]);
+      expect(await service.deliver(post("2"))).toMatchObject({ sent: 1, skipped: 0 });
+    } finally {
+      metrics.reset();
+      context.db.close();
+    }
+  });
+
   test("メディアで除外した投稿の計数は初出だけに付け、再観測では数えない", async () => {
     const context = createTestContext();
     metrics.reset();
