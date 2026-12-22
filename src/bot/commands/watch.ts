@@ -5,7 +5,7 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 
-import { LINK_DOMAINS } from "../../db/repositories/guildSettings";
+import { LINK_DOMAINS } from "../../linkDomain";
 import { MEDIA_FILTER_LABELS, MEDIA_FILTERS } from "../../mediaFilter";
 import { POST_KIND_LABELS } from "../../postKinds";
 
