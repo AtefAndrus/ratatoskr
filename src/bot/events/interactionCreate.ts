@@ -9,7 +9,13 @@ import {
 import { isLinkDomain } from "../../linkDomain";
 import { isMediaFilter } from "../../mediaFilter";
 import { POST_KINDS, type RouteKinds } from "../../postKinds";
-import { WatchServiceError, type WatchService } from "../../services/watchService";
+import {
+  type WatchService,
+  WatchServiceError,
+  type WatchSuggestion,
+  watchTargetLabel,
+  watchTargetValue,
+} from "../../services/watchService";
 import { errorText } from "../../utils/errorText";
 import { logger } from "../../utils/logger";
 import { metrics } from "../../utils/metrics";
@@ -59,7 +65,7 @@ async function handleAutocomplete(
     return;
   }
   try {
-    const suggestions = watchService.suggestHandles(interaction.guildId, focused.value);
+    const suggestions = watchService.suggestTargets(interaction.guildId, focused.value);
     await interaction.respond(watchAutocompleteChoices(suggestions));
   } catch (error) {
     logger.warn("Autocomplete failed", { error });
@@ -68,11 +74,11 @@ async function handleAutocomplete(
 }
 
 export function watchAutocompleteChoices(
-  suggestions: Array<{ handle: string; displayName: string }>,
+  suggestions: readonly WatchSuggestion[],
 ): Array<{ name: string; value: string }> {
   return suggestions.map((suggestion) => ({
-    name: `@${suggestion.handle} (${suggestion.displayName})`.slice(0, 100),
-    value: suggestion.handle,
+    name: watchTargetLabel(suggestion).slice(0, 100),
+    value: watchTargetValue(suggestion.userId),
   }));
 }
 
@@ -211,6 +217,7 @@ async function handleAdd(
   });
   await interaction.editReply({
     content: watchAddedMessage({
+      userId: result.target.userId,
       handle: result.target.handle,
       displayName: result.target.displayName,
       channelId: channel.id,
@@ -231,6 +238,7 @@ async function handleRemove(
   const result = watchService.remove({ handle: account, channelId });
   const content = result.removed
     ? watchRemovedMessage({
+        userId: result.userId,
         handle: result.handle,
         displayName: result.displayName,
         channelId,

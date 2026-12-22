@@ -5,6 +5,7 @@ import { normalizeHandle } from "../handle";
 export interface TargetRecord {
   id: number;
   userId: string;
+  /** 最後に観測したユーザー名。別のアカウントに移っていることがあり、同じ値の行が複数ありうる。 */
   handle: string;
   displayName: string;
   enabled: boolean;
@@ -57,11 +58,37 @@ export class TargetRepository {
     return row === null ? null : toRecord(row);
   }
 
-  findByHandle(handle: string): TargetRecord | null {
+  getByUserId(userId: string): TargetRecord | null {
     const row = this.db
-      .query(`${SELECT_TARGET} WHERE handle = $handle`)
-      .get({ handle: normalizeHandle(handle) }) as RawTarget | null;
+      .query(`${SELECT_TARGET} WHERE user_id = $userId`)
+      .get({ userId }) as RawTarget | null;
     return row === null ? null : toRecord(row);
+  }
+
+  listByHandle(handle: string): TargetRecord[] {
+    return (
+      this.db
+        .query(`${SELECT_TARGET} WHERE handle = $handle ORDER BY id`)
+        .all({ handle: normalizeHandle(handle) }) as RawTarget[]
+    ).map(toRecord);
+  }
+
+  /**
+   * X 側の設定が済んだ監視対象を、設定済みの記録と投稿先と一緒に保存する。
+   * 途中で失敗したときに、投稿先の無い監視対象や、絞り込みの無い投稿先を残さない。
+   */
+  register<Route>(
+    input: NewTarget,
+    receiverId: number,
+    saveRoute: (target: TargetRecord) => Route,
+  ): { target: TargetRecord; route: Route } {
+    return this.db
+      .transaction(() => {
+        const target = this.upsert(input);
+        this.markReceiverConfigured(receiverId, target.id);
+        return { target, route: saveRoute(target) };
+      })
+      .immediate();
   }
 
   listAll(): TargetRecord[] {
@@ -83,13 +110,18 @@ export class TargetRepository {
       .run({ id, enabled: enabled ? 1 : 0 });
   }
 
-  setDisplayName(id: number, displayName: string): void {
+  updateNames(id: number, names: Pick<TargetRecord, "handle" | "displayName">): void {
     this.db
       .query(
-        `UPDATE watch_targets SET display_name = $displayName, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        `UPDATE watch_targets
+         SET handle = $handle, display_name = $displayName, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = $id`,
       )
-      .run({ id, displayName: displayName.trim() });
+      .run({
+        id,
+        handle: normalizeHandle(names.handle),
+        displayName: names.displayName.trim(),
+      });
   }
 
   /**

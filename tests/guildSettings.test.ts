@@ -95,15 +95,15 @@ describe("投稿 URL のドメイン設定", () => {
         context.guildSettings,
       );
 
-      expect(service.suggestHandles("g1", "").map((item) => item.handle)).toEqual([
+      expect(service.suggestTargets("g1", "").map((item) => item.handle)).toEqual([
         "news_jp",
         "techblog",
       ]);
-      expect(service.suggestHandles("g1", "@Tech").map((item) => item.handle)).toEqual([
+      expect(service.suggestTargets("g1", "@Tech").map((item) => item.handle)).toEqual([
         "techblog",
       ]);
-      expect(service.suggestHandles("g1", "ニュ").map((item) => item.handle)).toEqual(["news_jp"]);
-      expect(service.suggestHandles("g2", "news")).toEqual([]);
+      expect(service.suggestTargets("g1", "ニュ").map((item) => item.handle)).toEqual(["news_jp"]);
+      expect(service.suggestTargets("g2", "news")).toEqual([]);
       expect(service.getLinkDomain("g1")).toBe("x.com");
       service.setLinkDomain("g1", "fixupx.com");
       expect(service.getLinkDomain("g1")).toBe("fixupx.com");

@@ -42,7 +42,7 @@ async function configure(
     });
     const receiver = context.receivers.getById(addReceiver(context))!;
     const outcome = await supervisor
-      .configureTarget(receiver, "example", signal)
+      .configureTarget(receiver, "example", { signal })
       .catch((error: unknown) => error);
     return { outcome, exchanges: saved().toReversed(), savedBefore };
   } finally {

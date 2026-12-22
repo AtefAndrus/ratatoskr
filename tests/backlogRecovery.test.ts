@@ -955,7 +955,7 @@ describe("永続送信キュー", () => {
         INSERT INTO internal_graphql_observation_posts VALUES (1, 1, 'known-1', 1);
       `);
 
-      applyMigrations(db);
+      applyMigrations(db, 5);
 
       expect(
         db

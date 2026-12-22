@@ -28,11 +28,13 @@ function mediaSuffix(mediaFilter: MediaFilter): string {
   return mediaFilter === "all" ? "" : `  ${MEDIA_FILTER_LABELS[mediaFilter]}`;
 }
 
-function accountLine(handle: string, displayName: string): string {
-  return `**${displayName} ([@${handle}](https://x.com/${handle}))**`;
+/** ユーザー名は別のアカウントに移ることがあるので、リンクはユーザー ID で張る。 */
+function accountLine(target: { userId: string; handle: string; displayName: string }): string {
+  return `**${target.displayName} ([@${target.handle}](https://x.com/i/user/${target.userId}))**`;
 }
 
 export function watchAddedMessage(input: {
+  userId: string;
   handle: string;
   displayName: string;
   channelId: string;
@@ -43,7 +45,7 @@ export function watchAddedMessage(input: {
   const excluded = excludedKinds(input.kinds);
   return [
     `### ${input.created ? "監視対象を追加しました" : "監視対象の設定を更新しました"}`,
-    accountLine(input.handle, input.displayName),
+    accountLine(input),
     `- 投稿先: <#${input.channelId}>`,
     `- 送る種別: ${formatKinds(input.kinds)}`,
     ...(input.mediaFilter === "all"
@@ -54,15 +56,14 @@ export function watchAddedMessage(input: {
 }
 
 export function watchRemovedMessage(input: {
+  userId: string;
   handle: string;
   displayName: string;
   channelId: string;
 }): string {
-  return [
-    "### 監視対象から外しました",
-    accountLine(input.handle, input.displayName),
-    `- 投稿先: <#${input.channelId}>`,
-  ].join("\n");
+  return ["### 監視対象から外しました", accountLine(input), `- 投稿先: <#${input.channelId}>`].join(
+    "\n",
+  );
 }
 
 /**
@@ -81,16 +82,13 @@ export function watchListMessage(input: {
 }
 
 function accountBlocks(routes: RouteWithTarget[]): string[] {
-  const byHandle = new Map<string, RouteWithTarget[]>();
-  for (const route of routes) {
-    const group = byHandle.get(route.handle) ?? [];
-    group.push(route);
-    byHandle.set(route.handle, group);
-  }
-  return [...byHandle.values()].map((group) => {
-    const first = group[0]!;
+  const groups = [...Map.groupBy(routes, (route) => route.userId).values()];
+  const owners = Map.groupBy(groups, (group) => group[0]!.handle);
+  return groups.map((group) => {
+    const target = group[0]!;
     return [
-      accountLine(first.handle, first.displayName),
+      accountLine(target),
+      ...(owners.get(target.handle)!.length > 1 ? [`-# X のユーザー ID: ${target.userId}`] : []),
       ...group.map(
         (route) =>
           `- <#${route.channelId}>  送る種別: ${formatKinds(route.kinds)}${mediaSuffix(route.mediaFilter)}`,

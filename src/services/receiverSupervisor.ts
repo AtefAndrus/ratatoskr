@@ -134,7 +134,7 @@ export class ReceiverSupervisor {
   async configureTarget(
     receiver: ReceiverRecord,
     handle: string,
-    signal?: AbortSignal,
+    options: { expectedUserId?: string; signal?: AbortSignal } = {},
   ): Promise<NewTarget> {
     const result = await configureTargetNotifications(
       receiver.credentials,
@@ -153,7 +153,8 @@ export class ReceiverSupervisor {
         });
       },
       undefined,
-      signal,
+      options.signal,
+      options.expectedUserId,
     );
     return result.after;
   }
@@ -472,8 +473,11 @@ export class ReceiverSupervisor {
       for (const target of this.deps.targets.listUnconfiguredForReceiver(receiverId)) {
         if (signal.aborted) return;
         try {
-          const configured = await this.configureTarget(receiver, target.handle, signal);
-          this.deps.targets.upsert(configured);
+          const configured = await this.configureTarget(receiver, target.handle, {
+            expectedUserId: target.userId,
+            signal,
+          });
+          this.deps.targets.updateNames(target.id, configured);
           this.deps.targets.markReceiverConfigured(receiverId, target.id);
           logger.info("Target configured on receiver", {
             receiver: receiver.label,

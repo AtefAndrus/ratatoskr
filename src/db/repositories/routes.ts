@@ -16,6 +16,7 @@ export interface RouteRecord {
 }
 
 export interface RouteWithTarget extends RouteRecord {
+  userId: string;
   handle: string;
   displayName: string;
 }
@@ -36,6 +37,7 @@ interface RawRoute {
 }
 
 interface RawRouteWithTarget extends RawRoute {
+  userId: string;
   handle: string;
   displayName: string;
 }
@@ -52,7 +54,7 @@ const ROUTE_COLUMNS = `
 const SELECT_ROUTE = `SELECT ${ROUTE_COLUMNS} FROM routes`;
 
 const SELECT_ROUTE_WITH_TARGET = `
-  SELECT ${ROUTE_COLUMNS}, targets.handle, targets.display_name AS displayName
+  SELECT ${ROUTE_COLUMNS}, targets.user_id AS userId, targets.handle, targets.display_name AS displayName
   FROM routes
   JOIN watch_targets AS targets ON targets.id = routes.target_id
 `;
@@ -78,7 +80,12 @@ function toRecord(row: RawRoute): RouteRecord {
 }
 
 function toRecordWithTarget(row: RawRouteWithTarget): RouteWithTarget {
-  return { ...toRecord(row), handle: row.handle, displayName: row.displayName };
+  return {
+    ...toRecord(row),
+    userId: row.userId,
+    handle: row.handle,
+    displayName: row.displayName,
+  };
 }
 
 export class RouteRepository {
@@ -183,7 +190,7 @@ export class RouteRepository {
     return (
       this.db
         .query(
-          `${SELECT_ROUTE_WITH_TARGET} WHERE routes.guild_id = $guildId ORDER BY targets.handle, routes.id`,
+          `${SELECT_ROUTE_WITH_TARGET} WHERE routes.guild_id = $guildId ORDER BY targets.handle, targets.id, routes.id`,
         )
         .all({ guildId }) as RawRouteWithTarget[]
     ).map(toRecordWithTarget);

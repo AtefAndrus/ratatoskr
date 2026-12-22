@@ -65,12 +65,17 @@ export interface ConfigureTargetResult {
   after: TargetNotificationState;
 }
 
+/**
+ * ユーザー名は別のアカウントに移ることがあるので、`expectedUserId` があれば変更の前に照合する。
+ * 変更の後の確認でも、変更したアカウントを引き直せていることを照合する。
+ */
 export async function configureTargetNotifications(
   credentials: XSessionCredentials,
   handle: string,
   recordExchange: RecordXTargetExchange,
   fetchImplementation: typeof fetch = fetch,
   signal?: AbortSignal,
+  expectedUserId?: string,
 ): Promise<ConfigureTargetResult> {
   const before = await lookupTarget(
     credentials,
@@ -79,6 +84,7 @@ export async function configureTargetNotifications(
     fetchImplementation,
     signal,
   );
+  if (expectedUserId !== undefined) assertSameUser(before, expectedUserId);
   if (!before.following) {
     await postForm(
       credentials,
@@ -114,10 +120,18 @@ export async function configureTargetNotifications(
     fetchImplementation,
     signal,
   );
+  assertSameUser(after, before.userId);
   if (!after.following || !after.notifications || !after.wantRetweets) {
     throw new Error(`Xの通知設定を確認できませんでした: @${after.handle}`);
   }
   return { before, after };
+}
+
+function assertSameUser(state: TargetNotificationState, userId: string): void {
+  if (state.userId === userId) return;
+  throw new Error(
+    `@${state.handle} は、別の X アカウントが使っています。監視対象のアカウント名が変わった可能性があります。`,
+  );
 }
 
 async function lookupTarget(
