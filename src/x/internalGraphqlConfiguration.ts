@@ -20,9 +20,11 @@ export interface InternalGraphqlConfiguration {
   pairs: TransactionPair[];
 }
 
+type ReferenceSource = "x_internal_api_document" | "x_transaction_pairs";
+
 export interface ExchangeRecorder {
   (exchange: {
-    source: string;
+    source: ReferenceSource;
     occurredAt: string;
     method: string;
     url: string;
@@ -101,7 +103,7 @@ export async function loadInternalGraphqlConfiguration(
 async function fetchSource(
   recordExchange: ExchangeRecorder,
   fetchImplementation: typeof fetch,
-  source: string,
+  source: ReferenceSource,
   url: string,
 ): Promise<string> {
   const occurredAt = new Date().toISOString();
