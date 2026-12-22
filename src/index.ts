@@ -71,7 +71,6 @@ async function bootstrap(): Promise<void> {
   metrics.attach({ client });
   const postSender = new DiscordChannelPostSender(client);
   const embedRepair = new EmbedRepairService(postSender);
-  noteActivity("delivery.recoverSending");
   const delivery = new DeliveryService(routes, deliveries, postSender, guildSettings, embedRepair);
   const supervisor = new ReceiverSupervisor({
     receivers,
@@ -141,6 +140,7 @@ async function bootstrap(): Promise<void> {
       }
       await httpServer.stop();
       await client.destroy();
+      delivery.saveUnsavedOutcomes();
       processRun?.stop(reason);
       db.close();
       logger.info("Shutdown complete");
