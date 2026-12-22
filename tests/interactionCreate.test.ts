@@ -39,7 +39,7 @@ interface CommandInput {
 
 /**
  * 応答の呼び出しを順に記録し、deferred と replied を discord.js と同じ時点で変える。
- * 前の応答が終わる前の呼び出しは、待ち忘れとして例外にする。
+ * 前の応答が終わる前の呼び出しと、discord.js が受け付けない順序の呼び出しは例外にする。
  */
 function fakeCommand(input: CommandInput): {
   interaction: Interaction;
@@ -51,6 +51,9 @@ function fakeCommand(input: CommandInput): {
   let busy = false;
   const send = async (method: string, payload?: unknown): Promise<void> => {
     if (busy) throw new Error(`${method} の前の応答が終わっていない`);
+    const responded = interaction.deferred || interaction.replied;
+    if (responded === (method === "reply" || method === "deferReply"))
+      throw new Error(`${method} を呼べる段階ではない`);
     busy = true;
     calls.push(payload === undefined ? [method] : [method, payload]);
     await Bun.sleep(0);
@@ -204,6 +207,12 @@ describe("watch コマンドの応答", () => {
         "reply",
         ...calls.slice(1).map(() => "followUp"),
       ]);
+      const listed = calls.flatMap(([, payload]) => [
+        ...(payload as { content: string }).content.matchAll(/\[@(account_\d+)\]/g),
+      ]);
+      expect(listed.map((match) => match[1])).toEqual(
+        context.routes.listByGuild("g1").map((route) => route.handle),
+      );
       for (const [index, [, payload]] of calls.entries()) {
         expect(payload).toEqual({
           content: expect.stringContaining(`(${index + 1}/${calls.length})`),
@@ -229,6 +238,9 @@ describe("watch コマンドの応答", () => {
       expect(await execute({ subcommand: "domain", strings: { domain: "fixupx.com" } })).toEqual([
         ["reply", { content: "### 投稿 URL のドメインを変更しました\n**fixupx.com**" }],
       ]);
+      expect(await execute({ subcommand: "domain" })).toEqual([
+        ["reply", { content: "投稿 URL のドメインは **fixupx.com** です。", flags: EPHEMERAL }],
+      ]);
       expect(context.guildSettings.get("g1").linkDomain).toBe("fixupx.com");
     });
   });
@@ -237,15 +249,20 @@ describe("watch コマンドの応答", () => {
     await withHandler(async ({ context, execute }) => {
       addReceiver(context);
 
-      const add = {
+      const channelOption = { id: "c2", guildId: "g1" };
+      const created = {
         subcommand: "add",
         strings: { account: "example", media: "photo" },
         booleans: { replies: false },
-        channelOption: { id: "c2", guildId: "g1" },
+        channelOption,
       };
+      const updated = { subcommand: "add", strings: { account: "example" }, channelOption };
 
-      for (const heading of ["監視対象を追加しました", "監視対象の設定を更新しました"]) {
-        expect(await execute(add)).toEqual([
+      for (const [heading, input] of [
+        ["監視対象を追加しました", created],
+        ["監視対象の設定を更新しました", updated],
+      ] as const) {
+        expect(await execute(input)).toEqual([
           ["deferReply"],
           [
             "editReply",
@@ -313,13 +330,18 @@ describe("watch コマンドの応答", () => {
     await withHandler(async ({ context, execute }) => {
       const targetId = addTarget(context, { handle: "example" });
       context.routes.add({ targetId, guildId: "g1", channelId: "c1" });
-      const remove = { subcommand: "remove", strings: { account: "example" } };
+      context.routes.add({ targetId, guildId: "g1", channelId: "c2" });
+      const remove = {
+        subcommand: "remove",
+        strings: { account: "example" },
+        channelOption: { id: "c2", guildId: "g1" },
+      };
 
       expect(await execute(remove)).toEqual([
         [
           "reply",
           {
-            content: expect.stringContaining("### 監視対象から外しました"),
+            content: expect.stringMatching(/^### 監視対象から外しました\n.*@example.*<#c2>/s),
             allowedMentions: NO_MENTIONS,
           },
         ],
@@ -333,6 +355,7 @@ describe("watch コマンドの応答", () => {
           },
         ],
       ]);
+      expect(context.routes.listByGuild("g1").map((route) => route.channelId)).toEqual(["c1"]);
     });
   });
 });
@@ -378,9 +401,32 @@ describe("watch コマンドの例外", () => {
       );
       expect(metrics.snapshot().counters["command.errors"]).toBe(1);
       expect(getRecentLogs({ level: "error" })).toEqual([
-        expect.stringContaining("[ERROR] Command execution failed"),
-        expect.stringContaining("[ERROR] Failed to send error message"),
+        expect.stringMatching(/\[ERROR\] Command execution failed .*followUp failed/),
+        expect.stringMatching(/\[ERROR\] Failed to send error message .*followUp failed/),
       ]);
+    });
+  });
+
+  test("add の結果に書き換えられなかったら、公開の応答を消して本人だけに知らせる", async () => {
+    await withHandler(async ({ context, execute }) => {
+      addReceiver(context);
+
+      const calls = await execute({
+        subcommand: "add",
+        strings: { account: "example" },
+        failOn: "editReply",
+      });
+
+      expect(calls.map(([method]) => method)).toEqual([
+        "deferReply",
+        "editReply",
+        "deleteReply",
+        "followUp",
+      ]);
+      expect(calls[3]?.[1]).toEqual(
+        ephemeralError("コマンドの実行中にエラーが発生しました: editReply failed"),
+      );
+      expect(metrics.snapshot().counters["command.errors"]).toBe(1);
     });
   });
 
