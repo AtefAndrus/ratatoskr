@@ -12,6 +12,7 @@ import {
   watchAutocompleteChoices,
 } from "../src/bot/events/interactionCreate";
 import { WatchService } from "../src/services/watchService";
+import { clearRecentLogs, getRecentLogs } from "../src/utils/logger";
 import { metrics } from "../src/utils/metrics";
 import { addReceiver, addTarget, createTestContext, type TestContext } from "./helpers/database";
 
@@ -31,15 +32,33 @@ interface CommandInput {
   /** コマンドを実行したチャンネル。 */
   channel?: object | null;
   botMember?: object | null;
+  /** 失敗させる応答のメソッドと、失敗させる回数 (既定は 1 回)。 */
   failOn?: string;
+  failures?: number;
 }
 
-/** 応答の呼び出しを順に記録し、deferred と replied を discord.js と同じ時点で変える。 */
-function fakeCommand(input: CommandInput): { interaction: Interaction; calls: Call[] } {
+/**
+ * 応答の呼び出しを順に記録し、deferred と replied を discord.js と同じ時点で変える。
+ * 前の応答が終わる前の呼び出しは、待ち忘れとして例外にする。
+ */
+function fakeCommand(input: CommandInput): {
+  interaction: Interaction;
+  calls: Call[];
+  isIdle: () => boolean;
+} {
   const calls: Call[] = [];
-  const record = (method: string, payload?: unknown): void => {
+  let failures = input.failures ?? 1;
+  let busy = false;
+  const send = async (method: string, payload?: unknown): Promise<void> => {
+    if (busy) throw new Error(`${method} の前の応答が終わっていない`);
+    busy = true;
     calls.push(payload === undefined ? [method] : [method, payload]);
-    if (input.failOn === method) throw new Error(`${method} failed`);
+    await Bun.sleep(0);
+    busy = false;
+    if (input.failOn === method && failures > 0) {
+      failures -= 1;
+      throw new Error(`${method} failed`);
+    }
   };
   const interaction = {
     commandName: "watch",
@@ -53,31 +72,35 @@ function fakeCommand(input: CommandInput): { interaction: Interaction; calls: Ca
     isChatInputCommand: () => true,
     options: {
       getSubcommand: () => input.subcommand,
-      getString: (name: string) => input.strings?.[name] ?? null,
+      getString: (name: string, required = false) => {
+        const value = input.strings?.[name] ?? null;
+        if (value === null && required) throw new Error(`${name} がありません`);
+        return value;
+      },
       getBoolean: (name: string) => input.booleans?.[name] ?? null,
       getChannel: () => input.channelOption ?? null,
     },
     async reply(payload: unknown) {
-      record("reply", payload);
+      await send("reply", payload);
       interaction.replied = true;
     },
     async deferReply(payload?: unknown) {
-      record("deferReply", payload);
+      await send("deferReply", payload);
       interaction.deferred = true;
     },
     async editReply(payload: unknown) {
-      record("editReply", payload);
+      await send("editReply", payload);
       interaction.replied = true;
     },
     async deleteReply() {
-      record("deleteReply");
+      await send("deleteReply");
     },
     async followUp(payload: unknown) {
-      record("followUp", payload);
+      await send("followUp", payload);
       interaction.replied = true;
     },
   };
-  return { interaction: interaction as unknown as Interaction, calls };
+  return { interaction: interaction as unknown as Interaction, calls, isIdle: () => !busy };
 }
 
 function channelWithout(missing?: PermissionsString): object {
@@ -101,6 +124,7 @@ async function withHandler(
 ): Promise<void> {
   const context = createTestContext();
   metrics.reset();
+  clearRecentLogs();
   try {
     const handler = createInteractionCreateHandler(
       new WatchService(
@@ -123,8 +147,9 @@ async function withHandler(
     await run({
       context,
       execute: async (input) => {
-        const { interaction, calls } = fakeCommand(input);
+        const { interaction, calls, isIdle } = fakeCommand(input);
         await handler(interaction);
+        expect(isIdle()).toBe(true);
         return calls;
       },
     });
@@ -170,6 +195,8 @@ describe("watch コマンドの応答", () => {
         context.routes.add({ targetId, guildId: "g1", channelId: "c1" });
       }
 
+      context.guildSettings.setLinkDomain("g1", "fixvx.com");
+
       const calls = await execute({ subcommand: "list" });
 
       expect(calls.length).toBeGreaterThan(2);
@@ -184,6 +211,9 @@ describe("watch コマンドの応答", () => {
           allowedMentions: NO_MENTIONS,
         });
       }
+      expect(calls[0]?.[1]).toMatchObject({
+        content: expect.stringContaining("投稿 URL のドメイン: fixvx.com"),
+      });
     });
   });
 
@@ -207,20 +237,32 @@ describe("watch コマンドの応答", () => {
     await withHandler(async ({ context, execute }) => {
       addReceiver(context);
 
-      const calls = await execute({
+      const add = {
         subcommand: "add",
         strings: { account: "example", media: "photo" },
         booleans: { replies: false },
         channelOption: { id: "c2", guildId: "g1" },
-      });
+      };
 
-      expect(calls).toEqual([
-        ["deferReply"],
-        [
-          "editReply",
-          { content: expect.stringContaining("- 投稿先: <#c2>"), allowedMentions: NO_MENTIONS },
-        ],
-      ]);
+      for (const heading of ["監視対象を追加しました", "監視対象の設定を更新しました"]) {
+        expect(await execute(add)).toEqual([
+          ["deferReply"],
+          [
+            "editReply",
+            {
+              content: [
+                `### ${heading}`,
+                "**EXAMPLE ([@example](https://x.com/example))**",
+                "- 投稿先: <#c2>",
+                "- 送る種別: 通常投稿, 引用, リポスト",
+                "- 送るメディア: 画像付きのみ",
+                "-# 除外: 返信",
+              ].join("\n"),
+              allowedMentions: NO_MENTIONS,
+            },
+          ],
+        ]);
+      }
       expect(context.routes.listByGuild("g1")).toMatchObject([
         {
           handle: "example",
@@ -328,12 +370,53 @@ describe("watch コマンドの例外", () => {
         context.routes.add({ targetId, guildId: "g1", channelId: "c1" });
       }
 
-      const calls = await execute({ subcommand: "list", failOn: "followUp" });
+      const calls = await execute({ subcommand: "list", failOn: "followUp", failures: 2 });
 
       expect(calls.map(([method]) => method)).toEqual(["reply", "followUp", "followUp"]);
       expect(calls[2]?.[1]).toEqual(
         ephemeralError("コマンドの実行中にエラーが発生しました: followUp failed"),
       );
+      expect(metrics.snapshot().counters["command.errors"]).toBe(1);
+      expect(getRecentLogs({ level: "error" })).toEqual([
+        expect.stringContaining("[ERROR] Command execution failed"),
+        expect.stringContaining("[ERROR] Failed to send error message"),
+      ]);
+    });
+  });
+
+  test("公開の応答を消せなかったら、消し直してから本人だけに知らせる", async () => {
+    await withHandler(async ({ context, execute }) => {
+      addReceiver(context);
+
+      expect(
+        await execute({
+          subcommand: "add",
+          strings: { account: "example", media: "unknown" },
+          failOn: "deleteReply",
+        }),
+      ).toEqual([
+        ["deferReply"],
+        ["deleteReply"],
+        ["deleteReply"],
+        ["followUp", ephemeralError("コマンドの実行中にエラーが発生しました: deleteReply failed")],
+      ]);
+      expect(metrics.snapshot().counters["command.errors"]).toBe(1);
+    });
+  });
+
+  test("account が欠けた実行は、公開の応答を確保する前に例外として知らせる", async () => {
+    await withHandler(async ({ execute }) => {
+      for (const subcommand of ["add", "remove"]) {
+        for (const channel of [CHANNEL, null]) {
+          expect(await execute({ subcommand, channel })).toEqual([
+            [
+              "reply",
+              ephemeralError("コマンドの実行中にエラーが発生しました: account がありません"),
+            ],
+          ]);
+        }
+      }
+      expect(metrics.snapshot().counters["command.errors"]).toBe(4);
     });
   });
 });

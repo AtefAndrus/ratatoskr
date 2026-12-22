@@ -109,13 +109,14 @@ async function handleWatch(
     return;
   }
 
+  const account = interaction.options.getString("account", true);
   const channel = resolveChannel(interaction, guildId);
   if (channel === null) {
     await respondError(interaction, "投稿先チャンネルを特定できません。");
     return;
   }
-  if (subcommand === "add") await handleAdd(interaction, watchService, guildId, channel);
-  if (subcommand === "remove") await handleRemove(interaction, watchService, channel.id);
+  if (subcommand === "add") await handleAdd(interaction, watchService, guildId, account, channel);
+  if (subcommand === "remove") await handleRemove(interaction, watchService, account, channel.id);
 }
 
 /** 投稿先のチャンネル。このサーバーのチャンネルでなければ null を返す。 */
@@ -174,6 +175,7 @@ async function handleAdd(
   interaction: ChatInputCommandInteraction,
   watchService: WatchService,
   guildId: string,
+  account: string,
   channel: NonNullable<ReturnType<typeof resolveChannel>>,
 ): Promise<void> {
   // X 側の設定に数秒かかるため先に defer する。追加はサーバーの他のメンバーにも見える公開応答にする。
@@ -199,7 +201,7 @@ async function handleAdd(
     return;
   }
   const result = await watchService.add({
-    handle: interaction.options.getString("account", true),
+    handle: account,
     guildId,
     channelId: channel.id,
     requestedBy: interaction.user.id,
@@ -222,12 +224,10 @@ async function handleAdd(
 async function handleRemove(
   interaction: ChatInputCommandInteraction,
   watchService: WatchService,
+  account: string,
   channelId: string,
 ): Promise<void> {
-  const result = watchService.remove({
-    handle: interaction.options.getString("account", true),
-    channelId,
-  });
+  const result = watchService.remove({ handle: account, channelId });
   const content = result.removed
     ? watchRemovedMessage({
         handle: result.handle,
