@@ -92,28 +92,6 @@ export class TargetRepository {
       .run({ id, displayName: displayName.trim() });
   }
 
-  /**
-   * Web Push 通知の主体を確定する。
-   * 通知タイトル (表示名) との一致を優先し、一意でなければ URI の投稿者ハンドルで解決する。
-   * 表示名が重複していて一意に決まらない場合は null を返し、Discord へは送らない。
-   */
-  resolveNotificationTarget(input: {
-    authorHandle: string | null;
-    notificationTitle: string | null;
-  }): TargetRecord | null {
-    const targets = this.listEnabled();
-    if (input.notificationTitle !== null) {
-      const byTitle = targets.filter((target) => target.displayName === input.notificationTitle);
-      if (byTitle.length === 1) return byTitle[0]!;
-    }
-    if (input.authorHandle !== null) {
-      const authorHandle = input.authorHandle.toLowerCase();
-      const byAuthor = targets.find((target) => target.handle === authorHandle);
-      if (byAuthor !== undefined) return byAuthor;
-    }
-    return null;
-  }
-
   markReceiverConfigured(receiverId: number, targetId: number): void {
     this.db
       .query(

@@ -11,19 +11,21 @@ import type {
 } from "../services/deliveryService";
 import { decodeBase64url } from "../utils/base64url";
 import { errorText } from "../utils/errorText";
+import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { decryptAes128Gcm, decryptAesGcm } from "../webpush/decrypt";
 import type { WebPushKeys } from "../webpush/keys";
 import type { InternalPostType } from "../x/internalPosts";
 import { createdAtFromPostId } from "../x/snowflake";
+import { resolveNotificationSource } from "./notificationSource";
 
 export interface WebPushPipelineDependencies {
   notifications: NotificationRepository;
   targets: TargetRepository;
   delivery: DeliveryService | null;
   /**
-   * 種別かメディアの確定が必要なときだけ呼ばれ、投稿 1 件を引いて両方を返す。
-   * 未指定なら種別は通常投稿か引用のどちらか、メディアは判定不能として扱う。
+   * 種別、メディア、投稿者の確定が必要なときだけ呼ばれ、投稿 1 件を引いてすべてを返す。
+   * 未指定なら種別は通常投稿か引用のどちらか、メディアと投稿者は判定不能として扱う。
    */
   classifyPost?: (postId: string) => Promise<PostLookup>;
 }
@@ -31,18 +33,24 @@ export interface WebPushPipelineDependencies {
 export interface PostLookup {
   kinds: readonly PostKind[];
   mediaTypes: MediaTypes;
+  authorUserId: string | null;
 }
 
 /**
- * 取得できた投稿から種別とメディアを取り出す。
+ * 取得できた投稿から種別、メディア、投稿者を取り出す。
  * メディアが読めなくても失敗として扱わない。取得は成立していて種別は確定しており、
  * 失敗にすると受信アカウント間で共有するキャッシュから消えて、同じ応答を何度も引き直すことになる。
  */
 export function postLookupFromPost(post: {
   types: readonly InternalPostType[];
   mediaTypes: MediaTypes;
+  authorUserId: string | null;
 }): PostLookup {
-  return { kinds: kindsFromInternalTypes(post.types), mediaTypes: post.mediaTypes };
+  return {
+    kinds: kindsFromInternalTypes(post.types),
+    mediaTypes: post.mediaTypes,
+    authorUserId: post.authorUserId,
+  };
 }
 
 /**
@@ -128,13 +136,12 @@ export class WebPushPipeline {
     }
 
     const parsed = parseXNotification(decryptedText);
-    const target =
-      parsed.kind === "post"
-        ? this.deps.targets.resolveNotificationTarget({
-            authorHandle: parsed.authorHandle,
-            notificationTitle: parsed.notificationTitle,
-          })
-        : null;
+    const source = await resolveNotificationSource(
+      this.deps.targets.listAll(),
+      parsed,
+      async (postId) => await this.lookUpAuthor(postId),
+    );
+    const target = source?.target.enabled === true ? source.target : null;
     const notificationId = this.deps.notifications.insertParsed({
       ...base,
       decryptedText,
@@ -155,14 +162,13 @@ export class WebPushPipeline {
       parsed.kind !== "post" ||
       parsed.postId === null ||
       parsed.postUrl === null ||
+      source === null ||
       target === null
     ) {
       if (parsed.kind === "post" && target === null) metrics.increment("webpush.unresolved_target");
       return 100;
     }
     const postId = parsed.notificationPostId ?? parsed.postId;
-    // URI の投稿者が監視対象と違えばリポスト。同じなら通常投稿か引用で、ペイロードからは区別できない。
-    const isRepost = parsed.authorHandle !== null && parsed.authorHandle !== target.handle;
     // 追加取得の対象は URI が指す投稿。リポストではこれが元投稿で、添付はそちらに付く。
     const lookupPostId = parsed.postId;
     const classifyPost = this.deps.classifyPost;
@@ -170,7 +176,8 @@ export class WebPushPipeline {
     // リポストは種別が確定していて、メディアだけ引く必要がある。
     const lookup =
       classifyPost === undefined ? null : new SharedLookup(() => classifyPost(lookupPostId));
-    const kinds: PostKindsSource = isRepost
+    // リポストでなければ通常投稿か引用で、ペイロードからは区別できない。
+    const kinds: PostKindsSource = source.isRepost
       ? ["reposts"]
       : lookup === null
         ? ["posts", "quotes"]
@@ -188,6 +195,16 @@ export class WebPushPipeline {
       mediaTypes,
     });
     return result.failed > 0 ? 102 : 100;
+  }
+
+  private async lookUpAuthor(postId: string): Promise<string | null> {
+    if (this.deps.classifyPost === undefined) return null;
+    try {
+      return (await this.deps.classifyPost(postId)).authorUserId;
+    } catch (error) {
+      logger.warn("Notification author lookup failed", { postId, error });
+      return null;
+    }
   }
 }
 

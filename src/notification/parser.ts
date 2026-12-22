@@ -8,6 +8,8 @@ export interface ParsedXNotification {
   postUrl: string | null;
   authorHandle: string | null;
   notificationPostId: string | null;
+  /** tag にある、通知を起こした投稿の ID。リポストならリポスト自体の ID。 */
+  tagPostId: string | null;
   notificationTitle: string | null;
   payload: unknown;
   error: string | null;
@@ -24,6 +26,7 @@ export function parseXNotification(text: string): ParsedXNotification {
       postUrl: null,
       authorHandle: null,
       notificationPostId: null,
+      tagPostId: null,
       notificationTitle: null,
       payload: text,
       error: errorText(error),
@@ -41,13 +44,14 @@ export function parseXNotification(text: string): ParsedXNotification {
   }
 
   const tag = findStringAtPaths(payload, [["data", "tag"], ["tag"]]);
-  const notificationPostId = tag?.match(/^tweet-(\d+)$/i)?.[1] ?? reference.postId;
+  const tagPostId = tag?.match(/^tweet-(\d+)$/i)?.[1] ?? null;
   const notificationTitle = findStringAtPaths(payload, [["data", "title"], ["title"]]);
 
   return {
     kind: "post",
     ...reference,
-    notificationPostId,
+    notificationPostId: tagPostId ?? reference.postId,
+    tagPostId,
     notificationTitle,
     payload,
     error: null,
@@ -61,6 +65,7 @@ function emptyResult(kind: "other", payload: unknown): ParsedXNotification {
     postUrl: null,
     authorHandle: null,
     notificationPostId: null,
+    tagPostId: null,
     notificationTitle: null,
     payload,
     error: null,
