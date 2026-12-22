@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { createTestContext } from "./helpers/database";
+import { createTestContext, queryPlan, recordSql } from "./helpers/database";
 
 /**
  * 運用で行数の多くなる表。表本体をたどって数えると、細い索引よりはるかに多くのページを読む
@@ -19,15 +19,7 @@ const LARGE_TABLES = [
 test("行数の多い表は、表本体ではなく索引をたどって数える", () => {
   const context = createTestContext();
   try {
-    // 実際に発行された SQL に実行計画をかけるので、数え方を変えた変更もそのまま確かめられる
-    const issued: string[] = [];
-    const query = context.db.query.bind(context.db);
-    context.db.query = (sql: string) => {
-      issued.push(sql);
-      return query(sql);
-    };
-    context.maintenance.tableCounts();
-    context.db.query = query;
+    const issued = recordSql(context.db, () => context.maintenance.tableCounts());
 
     for (const table of LARGE_TABLES) {
       const sqls = issued.filter(
@@ -38,11 +30,9 @@ test("行数の多い表は、表本体ではなく索引をたどって数え�
       for (const sql of sqls) {
         // 計画の全文は固定しない。SQLite の実行計画の表示は版によって変わりうる。
         // 副問い合わせだけが索引を使い、外側で表本体をたどる形も防ぐため、その表に触れる行をすべて見る
-        const touching = (
-          context.db.query(`EXPLAIN QUERY PLAN ${sql}`).all() as Array<{ detail: string }>
-        )
-          .map((row) => row.detail)
-          .filter((detail) => new RegExp(`\\b${table}\\b`).test(detail));
+        const touching = queryPlan(context.db, sql).filter((detail) =>
+          new RegExp(`\\b${table}\\b`).test(detail),
+        );
         expect({ table, touched: touching.length > 0 }).toEqual({ table, touched: true });
         for (const detail of touching) {
           expect({ table, detail }).toEqual({

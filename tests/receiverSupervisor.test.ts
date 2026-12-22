@@ -3,23 +3,9 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
 import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
 import { addReceiver, createTestContext, type TestContext } from "./helpers/database";
+import { userResponse } from "./helpers/xUser";
 
 const SUMMARY = '{"receiver":"receiver-a","handle":"example"}';
-
-function userResponse(enabled: boolean): string {
-  return JSON.stringify({
-    data: {
-      user: {
-        result: {
-          rest_id: "42",
-          core: { screen_name: "example", name: "Example Account" },
-          relationship_perspectives: { following: enabled },
-          legacy: { notifications: enabled, want_retweets: enabled },
-        },
-      },
-    },
-  });
-}
 
 interface Configured {
   outcome: unknown;
@@ -68,10 +54,10 @@ async function configure(
 describe("監視対象の設定で X とやり取りした記録", () => {
   test("成功した設定は、応答を受け取るたびに、すべての応答を保存する", async () => {
     const { outcome, exchanges, savedBefore } = await configure([
-      new Response(userResponse(false)),
+      Response.json(userResponse(false)),
       new Response("followed"),
       new Response("updated"),
-      new Response(userResponse(true)),
+      Response.json(userResponse(true)),
     ]);
 
     expect(outcome).toMatchObject({ userId: "42", handle: "example" });
@@ -83,10 +69,10 @@ describe("監視対象の設定で X とやり取りした記録", () => {
         responseText,
       ]),
     ).toEqual([
-      ["GET", expect.stringContaining("/UserByScreenName"), userResponse(false)],
+      ["GET", expect.stringContaining("/UserByScreenName"), JSON.stringify(userResponse(false))],
       ["POST", "/i/api/1.1/friendships/create.json", "followed"],
       ["POST", "/i/api/1.1/friendships/update.json", "updated"],
-      ["GET", expect.stringContaining("/UserByScreenName"), userResponse(true)],
+      ["GET", expect.stringContaining("/UserByScreenName"), JSON.stringify(userResponse(true))],
     ]);
     for (const lookup of [exchanges[0]!, exchanges[3]!]) {
       expect(JSON.parse(new URL(lookup.url).searchParams.get("variables") ?? "null")).toMatchObject(
@@ -105,7 +91,7 @@ describe("監視対象の設定で X とやり取りした記録", () => {
 
   test("途中で拒否された設定も、拒否された応答までを保存する", async () => {
     const { outcome, exchanges } = await configure([
-      new Response(userResponse(false)),
+      Response.json(userResponse(false)),
       new Response("denied", { status: 403 }),
     ]);
 
@@ -113,7 +99,12 @@ describe("監視対象の設定で X とやり取りした記録", () => {
       "X非公開APIの呼び出しが失敗しました: POST /i/api/1.1/friendships/create.json HTTP 403";
     expect(outcome).toEqual(new Error(message));
     expect(exchanges).toMatchObject([
-      { method: "GET", responseStatus: 200, responseText: userResponse(false), error: null },
+      {
+        method: "GET",
+        responseStatus: 200,
+        responseText: JSON.stringify(userResponse(false)),
+        error: null,
+      },
       {
         receiverId: 1,
         method: "POST",

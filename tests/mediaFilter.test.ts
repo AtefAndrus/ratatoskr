@@ -9,12 +9,9 @@ import {
 import { postLookupFromPost, WebPushPipeline } from "../src/pipeline/webpushPipeline";
 import { DeliveryService } from "../src/services/deliveryService";
 import { PostLookupCache } from "../src/services/postLookupCache";
-import { decodeBase64url } from "../src/utils/base64url";
-import type { WebPushKeys } from "../src/webpush/keys";
 import type {
   InternalTimelineFetchResult,
   InternalTweetLookupResult,
-  XInternalGraphqlClient,
 } from "../src/x/internalGraphql";
 import { classifyTweetResult, type InternalPostType } from "../src/x/internalPosts";
 import {
@@ -23,24 +20,10 @@ import {
   createRecordingSender,
   createTestContext,
   recentPostId,
+  setRouteCreatedAt,
 } from "./helpers/database";
-import { encryptAes128Gcm } from "./helpers/webpush";
-
-const RFC_PUBLIC_KEY =
-  "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
-const publicBytes = decodeBase64url(RFC_PUBLIC_KEY);
-const keys: WebPushKeys = {
-  publicKey: RFC_PUBLIC_KEY,
-  authSecret: "BTBZMqHH6r4Tts7J_aSIgg",
-  privateKeyJwk: {
-    kty: "EC",
-    crv: "P-256",
-    x: Buffer.from(publicBytes.slice(1, 33)).toString("base64url"),
-    y: Buffer.from(publicBytes.slice(33, 65)).toString("base64url"),
-    d: "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94",
-    ext: true,
-  },
-};
+import { timelinePost, timelineResult } from "./helpers/timeline";
+import { encryptAes128Gcm, RFC_8291_KEYS } from "./helpers/webpush";
 
 function photoMedia(count = 1): Record<string, unknown> {
   return { media: Array.from({ length: count }, () => ({ type: "photo" })) };
@@ -111,18 +94,11 @@ function lookupResult(
     post:
       post === null
         ? null
-        : {
+        : timelinePost({
             postId: "100",
-            createdAt: "2026-09-05T00:00:00.000Z",
-            authorUserId: "42",
-            authorHandle: "example",
-            authorDisplayName: null,
             types: post.types,
-            referencedPostIds: [],
-            referencedAuthorHandle: null,
             mediaTypes: post.mediaTypes,
-            rawResult: {},
-          },
+          }),
   };
 }
 
@@ -138,7 +114,7 @@ describe("追加取得の共有キャッシュ", () => {
           fetches += 1;
           return lookupResult({ types: ["quote"], mediaTypes: null });
         },
-      } as unknown as XInternalGraphqlClient;
+      };
       const cache = new PostLookupCache(context.exchanges);
 
       // 受信アカウントが違っても、同じ投稿なら取得は 1 回。
@@ -168,7 +144,7 @@ describe("追加取得の共有キャッシュ", () => {
             ? lookupResult(null)
             : lookupResult({ types: ["original"], mediaTypes: ["photo"] });
         },
-      } as unknown as XInternalGraphqlClient;
+      };
       const cache = new PostLookupCache(context.exchanges);
 
       await expect(cache.get(receiverId, client, "100")).rejects.toThrow("投稿がありません");
@@ -534,13 +510,13 @@ async function notify(input: {
   });
   return await input.pipeline.process({
     receiverId: input.receiverId,
-    keys,
+    keys: RFC_8291_KEYS,
     notification: {
       rawText: "{}",
       channelId: "channel",
       version: "1",
       headers: { encoding: "aes128gcm" },
-      data: await encryptAes128Gcm(payload, keys),
+      data: await encryptAes128Gcm(payload, RFC_8291_KEYS),
     },
   });
 }
@@ -860,9 +836,7 @@ describe("内部 GraphQL 経路のメディア判定", () => {
         channelId: "photo",
         mediaFilter: "photo",
       });
-      context.db
-        .query("UPDATE routes SET created_at = $createdAt WHERE target_id = $targetId")
-        .run({ targetId: target, createdAt: "2026-09-04T00:00:00.000Z" });
+      setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
       const sender = createRecordingSender();
       const delivery = new DeliveryService(context.routes, context.deliveries, sender);
 
@@ -916,9 +890,7 @@ describe("内部 GraphQL 経路のメディア判定", () => {
         channelId: "photo",
         mediaFilter: "photo",
       });
-      context.db
-        .query("UPDATE routes SET created_at = $createdAt WHERE target_id = $targetId")
-        .run({ targetId: target, createdAt: "2026-09-04T00:00:00.000Z" });
+      setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
       const sender = createRecordingSender();
       const controller = new AbortController();
       const client = {
@@ -927,54 +899,17 @@ describe("内部 GraphQL 経路のメディア判定", () => {
           handle: string;
         }): Promise<InternalTimelineFetchResult> {
           controller.abort();
-          return {
-            fetchedAt: "2026-09-05T00:00:00.000Z",
-            completedAt: "2026-09-05T00:00:00.500Z",
-            queryId: "q",
-            endpoint: "https://x.com/i/api/graphql/q/UserTweetsAndReplies",
+          return timelineResult({
             variables: { userId: input.userId },
-            features: {},
-            transactionId: null,
-            responseStatus: 200,
-            responseText: "{}",
-            rateLimitLimit: 50,
-            rateLimitRemaining: 49,
-            rateLimitResetAt: null,
-            error: null,
-            parseError: null,
             regularPostIds: ["500", "501"],
             unpinnedPostIds: ["500", "501"],
-            hasUnknownEntries: false,
-            bottomCursor: null,
             posts: [
-              {
-                postId: "500",
-                createdAt: "2026-09-05T00:00:00.000Z",
-                authorUserId: "42",
-                authorHandle: "example",
-                authorDisplayName: null,
-                types: ["original"],
-                referencedPostIds: [],
-                referencedAuthorHandle: null,
-                mediaTypes: ["photo"],
-                rawResult: {},
-              },
-              {
-                postId: "501",
-                createdAt: "2026-09-05T00:00:00.000Z",
-                authorUserId: "42",
-                authorHandle: "example",
-                authorDisplayName: null,
-                types: ["original"],
-                referencedPostIds: [],
-                referencedAuthorHandle: null,
-                mediaTypes: [],
-                rawResult: {},
-              },
+              timelinePost({ postId: "500", mediaTypes: ["photo"] }),
+              timelinePost({ postId: "501", mediaTypes: [] }),
             ],
-          };
+          });
         },
-      } as unknown as XInternalGraphqlClient;
+      };
 
       await new InternalPollCollector({
         receiverId,

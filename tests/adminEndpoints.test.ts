@@ -19,7 +19,10 @@ import {
   addTarget,
   createTestContext,
   enqueueDelivery,
+  postIdAt,
+  queryPlan,
   recentPostId,
+  recordSql,
 } from "./helpers/database";
 
 const SECRET = "test-admin-secret";
@@ -199,26 +202,21 @@ describe("admin endpoints", () => {
   test.each(AUDIT_LISTS)("$op は時刻の索引で先頭と続きのページを読む", (spec) => {
     const context = createTestContext();
     try {
-      const query = context.db.query.bind(context.db);
       const pages: Array<TimePage | undefined> = [
         undefined,
         { until: TIE_TIME },
         { until: TIE_TIME, before: 10 },
       ];
-      const issued: string[] = [];
-      context.db.query = (sql: string) => {
-        issued.push(sql);
-        return query(sql);
-      };
       for (const page of pages) {
         const limit = 10;
-        executeAdminRead(context, { op: spec.op, limit, errorsOnly: false, page });
-        const plan = query(`EXPLAIN QUERY PLAN ${issued.at(-1)!}`).all({
+        const issued = recordSql(context.db, () =>
+          executeAdminRead(context, { op: spec.op, limit, errorsOnly: false, page }),
+        );
+        const details = queryPlan(context.db, issued.at(-1)!, {
           limit,
           ...spec.bindings,
           ...page,
-        }) as Array<{ detail: string }>;
-        const details = plan.map(({ detail }) => detail);
+        });
         expect(details.some((detail) => /^SCAN \S+$/.test(detail))).toBe(false);
         expect(details.filter((detail) => detail.includes(spec.index))).toHaveLength(
           page?.before === undefined ? 1 : 2,
@@ -526,7 +524,7 @@ describe("admin endpoints", () => {
       context.routes.add({ targetId: other, guildId: "g", channelId: "c3" });
       const originalId = recentPostId(-60_000);
       const postedAtMs = Date.now();
-      const repostId = String(BigInt(postedAtMs - 1_288_834_974_657) << 22n);
+      const repostId = postIdAt(new Date(postedAtMs).toISOString());
       const frameId = context.notifications.insertFrame({
         receiverId: receiver,
         receivedAt: "2026-10-17T00:00:00.000Z",

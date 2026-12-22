@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database, SQLQueryBindings } from "bun:sqlite";
 
 import { openDatabase } from "../../src/db";
 import { BacklogRepository } from "../../src/db/repositories/backlog";
@@ -83,4 +83,39 @@ export function enqueueDelivery(context: TestContext, input: NewQueuedDelivery):
  */
 export function recentPostId(offsetMs = 0): string {
   return String((BigInt(Date.now() + offsetMs - 1_288_834_974_657) << 22n) + 1n);
+}
+
+export function setRouteCreatedAt(context: TestContext, targetId: number, createdAt: string): void {
+  context.db
+    .query("UPDATE routes SET created_at = $createdAt WHERE target_id = $targetId")
+    .run({ targetId, createdAt });
+}
+
+/** 指定した時刻の投稿に合う Snowflake を作る。 */
+export function postIdAt(createdAt: string): string {
+  return String(BigInt(Date.parse(createdAt) - 1_288_834_974_657) << 22n);
+}
+
+/**
+ * `run` の中で `db.query` に同期で渡された SQL を集める。
+ * 条件の書き方を変えた変更にも、そのまま実行計画の確認をかけられる。
+ */
+export function recordSql(db: Database, run: () => void): string[] {
+  const issued: string[] = [];
+  const query = db.query.bind(db);
+  db.query = (sql: string) => {
+    issued.push(sql);
+    return query(sql);
+  };
+  try {
+    run();
+  } finally {
+    db.query = query;
+  }
+  return issued;
+}
+
+export function queryPlan(db: Database, sql: string, ...bindings: SQLQueryBindings[]): string[] {
+  const rows = db.query(`EXPLAIN QUERY PLAN ${sql}`).all(...bindings) as Array<{ detail: string }>;
+  return rows.map((row) => row.detail);
 }

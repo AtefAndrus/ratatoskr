@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 
 import { EXPIRING_AUDIT_TABLES } from "../src/db/repositories/maintenance";
 import { applyRetentionInChunks, type RetentionWatermarks } from "../src/maintenance/retention";
-import { addReceiver, addTarget, createTestContext, type TestContext } from "./helpers/database";
+import {
+  addReceiver,
+  addTarget,
+  createTestContext,
+  queryPlan,
+  recordSql,
+  type TestContext,
+} from "./helpers/database";
 
 describe("保持期間の整理の分割", () => {
   test("失敗した観測と監査用の記録は監査期限まで残し、成功した観測は通常期限で消す", async () => {
@@ -136,23 +143,19 @@ describe("保持期間の整理の分割", () => {
   test("期限切れの失敗観測は失敗時刻の部分索引から選ぶ", () => {
     const context = createTestContext();
     try {
-      const query = context.db.query.bind(context.db);
-      const issued: string[] = [];
-      context.db.query = (sql: string) => {
-        issued.push(sql);
-        return query(sql);
-      };
       const observations = EXPIRING_AUDIT_TABLES.find(
         ({ table }) => table === "internal_graphql_observations",
       )!;
       const before = "2026-09-01T00:00:00.000Z";
-      context.maintenance.deleteExpiredBatch(observations, before, observations.batchSize);
-      const plan = query(`EXPLAIN QUERY PLAN ${issued.at(-1)!}`).all({
+      const issued = recordSql(context.db, () =>
+        context.maintenance.deleteExpiredBatch(observations, before, observations.batchSize),
+      );
+      const details = queryPlan(context.db, issued.at(-1)!, {
         before,
         limit: observations.batchSize,
-      }) as Array<{ detail: string }>;
+      });
       expect(
-        plan.some(({ detail }) =>
+        details.some((detail) =>
           detail.includes("internal_graphql_observations_error_fetched_idx"),
         ),
       ).toBe(true);

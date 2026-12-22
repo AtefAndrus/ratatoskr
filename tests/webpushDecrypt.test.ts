@@ -3,55 +3,22 @@ import { describe, expect, test } from "bun:test";
 import { decodeBase64url, encodeBase64url } from "../src/utils/base64url";
 import { decryptAes128Gcm, decryptAesGcm } from "../src/webpush/decrypt";
 import type { WebPushKeys } from "../src/webpush/keys";
+import { RFC_8291_CIPHERTEXT, RFC_8291_KEYS } from "./helpers/webpush";
 
 describe("RFC 8291 Web Push復号", () => {
   test("RFC 8291第5節のテストベクトルを復号する", async () => {
-    const receiverPublicKey =
-      "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
-    const receiverPrivateKey = "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94";
-    const publicBytes = decodeBase64url(receiverPublicKey);
-    const keys: WebPushKeys = {
-      publicKey: receiverPublicKey,
-      authSecret: "BTBZMqHH6r4Tts7J_aSIgg",
-      privateKeyJwk: {
-        kty: "EC",
-        crv: "P-256",
-        x: Buffer.from(publicBytes.slice(1, 33)).toString("base64url"),
-        y: Buffer.from(publicBytes.slice(33, 65)).toString("base64url"),
-        d: receiverPrivateKey,
-        ext: true,
-      },
-    };
-    const encoded = decodeBase64url(
-      "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
-    );
+    const encoded = decodeBase64url(RFC_8291_CIPHERTEXT);
 
-    const plaintext = await decryptAes128Gcm(encoded, keys);
+    const plaintext = await decryptAes128Gcm(encoded, RFC_8291_KEYS);
 
     expect(new TextDecoder().decode(plaintext)).toBe("When I grow up, I want to be a watermelon");
   });
 
   test("改ざんされた暗号文を拒否する", async () => {
-    const receiverPublicKey =
-      "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
-    const publicBytes = decodeBase64url(receiverPublicKey);
-    const keys: WebPushKeys = {
-      publicKey: receiverPublicKey,
-      authSecret: "BTBZMqHH6r4Tts7J_aSIgg",
-      privateKeyJwk: {
-        kty: "EC",
-        crv: "P-256",
-        x: Buffer.from(publicBytes.slice(1, 33)).toString("base64url"),
-        y: Buffer.from(publicBytes.slice(33, 65)).toString("base64url"),
-        d: "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94",
-      },
-    };
-    const encoded = decodeBase64url(
-      "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
-    );
+    const encoded = decodeBase64url(RFC_8291_CIPHERTEXT);
     encoded[encoded.length - 1] = (encoded[encoded.length - 1] ?? 0) ^ 1;
 
-    await expect(decryptAes128Gcm(encoded, keys)).rejects.toThrow("認証または復号");
+    await expect(decryptAes128Gcm(encoded, RFC_8291_KEYS)).rejects.toThrow("認証または復号");
   });
 });
 

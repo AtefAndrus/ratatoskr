@@ -3,6 +3,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { XInternalGraphqlClient } from "../src/x/internalGraphql";
 import { registerXPushSubscription } from "../src/x/pushRegistration";
 import { configureTargetNotifications } from "../src/x/targetNotifications";
+import { userResponse } from "./helpers/xUser";
 
 const credentials = { authToken: "auth", csrfToken: "csrf", bearerToken: "Bearer web-bearer" };
 const session = { uaid: "uaid", channelId: "channel", endpoint: "https://push.example/1" };
@@ -30,19 +31,7 @@ function recordingFetch(seen: SeenRequest[]): typeof fetch {
     seen.push({ url, init: init! });
     if (!url.includes("UserByScreenName")) return Response.json({});
     // 1 回目の照会だけ未設定と答え、フォローと通知の変更要求も出させる。
-    const configured = seen.length > 1;
-    return Response.json({
-      data: {
-        user: {
-          result: {
-            rest_id: "42",
-            core: { screen_name: "example", name: "Example" },
-            relationship_perspectives: { following: configured },
-            legacy: { notifications: configured, want_retweets: configured },
-          },
-        },
-      },
-    });
+    return Response.json(userResponse(seen.length > 1));
   }) as typeof fetch;
 }
 

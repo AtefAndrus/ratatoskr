@@ -7,14 +7,15 @@ import {
   InternalPollCollector,
 } from "../src/pipeline/internalPollCollector";
 import { DeliveryService } from "../src/services/deliveryService";
-import type { InternalTimelineFetchResult, XInternalGraphqlClient } from "../src/x/internalGraphql";
-import type { InternalTimelinePost } from "../src/x/internalPosts";
+import type { InternalTimelineFetchResult } from "../src/x/internalGraphql";
 import {
   addReceiver,
   addTarget,
   createRecordingSender,
   createTestContext,
+  setRouteCreatedAt,
 } from "./helpers/database";
+import { timelinePost, timelineResult } from "./helpers/timeline";
 
 describe("内部 GraphQL からの Discord 通知", () => {
   test("投稿先の登録前の投稿は送らず、登録後の投稿だけを送る", async () => {
@@ -22,9 +23,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
     try {
       const target = addTarget(context, { handle: "example" });
       context.routes.add({ targetId: target, guildId: "g", channelId: "discord-channel" });
-      context.db
-        .query("UPDATE routes SET created_at = $createdAt WHERE target_id = $targetId")
-        .run({ targetId: target, createdAt: "2026-09-04T00:00:30.000Z" });
+      setRouteCreatedAt(context, target, "2026-09-04T00:00:30.000Z");
       const sender = createRecordingSender();
       const result = await deliverNewInternalPosts({
         delivery: new DeliveryService(context.routes, context.deliveries, sender),
@@ -48,9 +47,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
     try {
       const target = addTarget(context, { handle: "example" });
       context.routes.add({ targetId: target, guildId: "g", channelId: "discord-channel" });
-      context.db
-        .query("UPDATE routes SET created_at = $createdAt WHERE target_id = $targetId")
-        .run({ targetId: target, createdAt: "2026-09-04T00:00:30.000Z" });
+      setRouteCreatedAt(context, target, "2026-09-04T00:00:30.000Z");
       const sender = createRecordingSender();
       await deliverNewInternalPosts({
         delivery: new DeliveryService(context.routes, context.deliveries, sender),
@@ -77,9 +74,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
       const receiverB = addReceiver(context, "b");
       const target = addTarget(context, { userId: "42", handle: "example" });
       context.routes.add({ targetId: target, guildId: "g", channelId: "c" });
-      context.db
-        .query("UPDATE routes SET created_at = $createdAt WHERE target_id = $targetId")
-        .run({ targetId: target, createdAt: "2026-09-01T00:00:00.000Z" });
+      setRouteCreatedAt(context, target, "2026-09-01T00:00:00.000Z");
       const sender = createRecordingSender();
       const delivery = new DeliveryService(context.routes, context.deliveries, sender);
       const observe = (receiverId: number, postIds: string[]) =>
@@ -151,9 +146,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
       const receiverId = addReceiver(context);
       const target = addTarget(context, { userId: "42", handle: "example" });
       context.routes.add({ targetId: target, guildId: "g", channelId: "c1" });
-      context.db
-        .query("UPDATE routes SET created_at = $createdAt WHERE target_id = $targetId")
-        .run({ targetId: target, createdAt: "2026-09-04T00:00:00.000Z" });
+      setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
       const sender = createRecordingSender();
       const controller = new AbortController();
       const fetched: string[] = [];
@@ -164,42 +157,15 @@ describe("内部 GraphQL からの Discord 通知", () => {
         }): Promise<InternalTimelineFetchResult> {
           fetched.push(input.handle);
           controller.abort();
-          return {
-            fetchedAt: "2026-09-05T00:00:00.000Z",
-            completedAt: "2026-09-05T00:00:00.500Z",
-            queryId: "q",
-            endpoint: "https://x.com/i/api/graphql/q/UserTweetsAndReplies",
+          return timelineResult({
             variables: { userId: input.userId },
-            features: {},
-            transactionId: null,
-            responseStatus: 200,
-            responseText: "{}",
-            rateLimitLimit: 50,
-            rateLimitRemaining: 49,
-            rateLimitResetAt: null,
-            error: null,
-            parseError: null,
             regularPostIds: ["500"],
             unpinnedPostIds: ["500"],
-            hasUnknownEntries: false,
-            bottomCursor: null,
-            posts: [
-              {
-                postId: "500",
-                createdAt: "2026-09-05T00:00:00.000Z",
-                authorUserId: "42",
-                authorHandle: "example",
-                authorDisplayName: null,
-                types: ["reply"],
-                referencedPostIds: ["1"],
-                referencedAuthorHandle: null,
-                mediaTypes: [],
-                rawResult: {},
-              },
-            ],
-          };
+            rateLimitRemaining: 49,
+            posts: [timelinePost({ postId: "500", types: ["reply"], referencedPostIds: ["1"] })],
+          });
         },
-      } as unknown as XInternalGraphqlClient;
+      };
       const collector = new InternalPollCollector({
         receiverId,
         receiverLabel: "receiver-a",
@@ -237,19 +203,24 @@ describe("内部 GraphQL からの Discord 通知", () => {
           userId: string;
         }): Promise<InternalTimelineFetchResult> {
           controller.abort();
-          return {
-            ...emptyTimelinePage("cursor"),
+          return timelineResult({
+            bottomCursor: "cursor",
             variables: { userId: input.userId },
             regularPostIds: ["600", "601"],
             unpinnedPostIds: ["600", "601"],
             // 会話の文脈として先に並ぶ他人の投稿の表示名は使わない。
             posts: [
-              timelinePost("600", "7", "someone", "他人"),
-              timelinePost("601", "42", "example", "新名"),
+              timelinePost({
+                postId: "600",
+                authorUserId: "7",
+                authorHandle: "someone",
+                authorDisplayName: "他人",
+              }),
+              timelinePost({ postId: "601", authorUserId: "42", authorDisplayName: "新名" }),
             ],
-          };
+          });
         },
-      } as unknown as XInternalGraphqlClient;
+      };
       const collector = new InternalPollCollector({
         receiverId,
         receiverLabel: "receiver-a",
@@ -300,9 +271,9 @@ describe("内部 GraphQL からの Discord 通知", () => {
         const client = {
           async fetchUserTweetsAndReplies(): Promise<InternalTimelineFetchResult> {
             controller.abort();
-            return emptyTimelinePage(bottomCursor);
+            return timelineResult({ bottomCursor });
           },
-        } as unknown as XInternalGraphqlClient;
+        };
         const collector = new InternalPollCollector({
           receiverId,
           receiverLabel: label,
@@ -370,29 +341,15 @@ describe("内部 GraphQL からの Discord 通知", () => {
           handle: string;
         }): Promise<InternalTimelineFetchResult> {
           fetched.push(input.handle);
-          return {
-            fetchedAt: "2026-09-05T00:00:00.000Z",
-            completedAt: "2026-09-05T00:00:00.500Z",
-            queryId: "q",
-            endpoint: "https://x.com/i/api/graphql/q/UserTweetsAndReplies",
+          return timelineResult({
             variables: { userId: input.userId },
-            features: {},
-            transactionId: null,
             responseStatus: 401,
             responseText: null,
             rateLimitLimit: null,
             rateLimitRemaining: null,
-            rateLimitResetAt: null,
-            error: null,
-            parseError: null,
-            regularPostIds: [],
-            unpinnedPostIds: [],
-            hasUnknownEntries: false,
-            bottomCursor: null,
-            posts: [],
-          };
+          });
         },
-      } as unknown as XInternalGraphqlClient;
+      };
       const collector = new InternalPollCollector({
         receiverId,
         receiverLabel: "receiver-a",
@@ -432,29 +389,15 @@ describe("内部 GraphQL からの Discord 通知", () => {
         }): Promise<InternalTimelineFetchResult> {
           // 取得中に停止が指示された状況。古い認証情報の結果を次のループへ持ち越さない。
           controller.abort();
-          return {
-            fetchedAt: "2026-09-05T00:00:00.000Z",
-            completedAt: "2026-09-05T00:00:00.500Z",
-            queryId: "q",
-            endpoint: "https://x.com/i/api/graphql/q/UserTweetsAndReplies",
+          return timelineResult({
             variables: { userId: input.userId },
-            features: {},
-            transactionId: null,
             responseStatus: 401,
             responseText: null,
             rateLimitLimit: null,
             rateLimitRemaining: null,
-            rateLimitResetAt: null,
-            error: null,
-            parseError: null,
-            regularPostIds: [],
-            unpinnedPostIds: [],
-            hasUnknownEntries: false,
-            bottomCursor: null,
-            posts: [],
-          };
+          });
         },
-      } as unknown as XInternalGraphqlClient;
+      };
       const collector = new InternalPollCollector({
         receiverId,
         receiverLabel: "receiver-a",
@@ -494,49 +437,5 @@ function createPost(
     referencedAuthorHandle,
     mediaTypesJson: mediaTypes === null ? null : JSON.stringify(mediaTypes),
     isNew: true,
-  };
-}
-
-function timelinePost(
-  postId: string,
-  authorUserId: string,
-  authorHandle: string,
-  authorDisplayName: string,
-): InternalTimelinePost {
-  return {
-    postId,
-    createdAt: "2026-09-05T00:00:00.000Z",
-    authorUserId,
-    authorHandle,
-    authorDisplayName,
-    types: ["original"],
-    referencedPostIds: [],
-    referencedAuthorHandle: null,
-    mediaTypes: [],
-    rawResult: {},
-  };
-}
-
-function emptyTimelinePage(bottomCursor: string): InternalTimelineFetchResult {
-  return {
-    fetchedAt: "2026-09-05T00:00:00.000Z",
-    completedAt: "2026-09-05T00:00:00.500Z",
-    queryId: "q",
-    endpoint: "https://x.com/i/api/graphql/q/UserTweetsAndReplies",
-    variables: {},
-    features: {},
-    transactionId: null,
-    responseStatus: 200,
-    responseText: "{}",
-    rateLimitLimit: 50,
-    rateLimitRemaining: 49,
-    rateLimitResetAt: null,
-    error: null,
-    parseError: null,
-    regularPostIds: [],
-    unpinnedPostIds: [],
-    hasUnknownEntries: false,
-    bottomCursor,
-    posts: [],
   };
 }
