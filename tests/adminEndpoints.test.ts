@@ -14,7 +14,6 @@ import {
 import { hmacSha256Hex } from "../src/http/hmac";
 import { clearRecentLogs, logger } from "../src/utils/logger";
 import { generateClientTransactionId } from "../src/x/clientTransactionId";
-import { xSnowflakeTimestampMs } from "../src/x/snowflake";
 import {
   addReceiver,
   addTarget,
