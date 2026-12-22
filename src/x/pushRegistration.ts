@@ -3,7 +3,7 @@ import type { WebPushKeys } from "../webpush/keys";
 import { type XSessionCredentials, xSessionHeaders } from "./credentials";
 import { requestSignal } from "./requestSignal";
 
-const PUSH_REGISTRATION_URL = "https://x.com/i/api/1.1/notifications/settings/login.json";
+export const PUSH_REGISTRATION_URL = "https://x.com/i/api/1.1/notifications/settings/login.json";
 
 export interface XPushRegistrationResult {
   requestedAt: string;
