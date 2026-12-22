@@ -1,0 +1,308 @@
+import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test";
+
+import type { QueuedDelivery } from "../src/db/repositories/deliveries";
+import { DeliveryService } from "../src/services/deliveryService";
+import {
+  addTarget,
+  createRecordingSender,
+  createTestContext,
+  enqueueDelivery,
+  type TestContext,
+} from "./helpers/database";
+
+const NOW = new Date("2026-09-05T00:00:00.000Z");
+const SENT_ONCE = ["c:https://x.com/example/status/1"];
+
+describe("送信の結果の保存", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    setSystemTime();
+  });
+
+  test("成功を保存できなくても同じ回の残りを送り、次の周回で送り直さずに保存する", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      enqueue(context, targetId, routeId, "1");
+      enqueue(context, targetId, routeId, "2");
+      const restore = failSaving(context, 1);
+      const sender = createRecordingSender();
+      const service = new DeliveryService(context.routes, context.deliveries, sender);
+
+      await service.drain();
+
+      expect(sender.sent).toEqual([...SENT_ONCE, "c:https://x.com/example/status/2"]);
+      expect(states(context)).toEqual({ "1": "sending", "2": "sent" });
+      restore();
+      await service.drain();
+
+      expect(sender.sent).toHaveLength(2);
+      expect(states(context)).toEqual({ "1": "sent", "2": "sent" });
+      expect(context.deliveries.listRecent(10).map((entry) => entry.status)).toEqual([
+        "sent",
+        "sent",
+      ]);
+    });
+  });
+
+  test("失敗を保存できなくても、次の周回で保存して送り直す", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      enqueue(context, targetId, routeId, "1");
+      failSaving(context, 1);
+      const recording = createRecordingSender();
+      let fails = 1;
+      const service = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl(channelId, postUrl) {
+          if (fails-- > 0) throw new Error("Discord down");
+          return await recording.sendPostUrl(channelId, postUrl);
+        },
+      });
+
+      await service.drain();
+      expect(states(context)).toEqual({ "1": "sending" });
+      await service.drain();
+
+      expect(recording.sent).toEqual(SENT_ONCE);
+      expect(states(context)).toEqual({ "1": "sent" });
+      expect(context.deliveries.listRecent(10).map((entry) => entry.status)).toEqual([
+        "sent",
+        "failed",
+      ]);
+    });
+  });
+
+  test("保存できない間は、時間が過ぎても自分が送った行を回収しない", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      setSystemTime(NOW);
+      enqueue(context, targetId, routeId, "1");
+      const restore = failSaving(context, Number.POSITIVE_INFINITY);
+      const sender = createRecordingSender();
+      const service = new DeliveryService(context.routes, context.deliveries, sender);
+      await service.drain();
+
+      setSystemTime(after(60 * 60_000));
+      await service.drain();
+      expect(sender.sent).toEqual(SENT_ONCE);
+      expect(states(context)).toEqual({ "1": "sending" });
+
+      restore();
+      await service.drain();
+      expect(sender.sent).toEqual(SENT_ONCE);
+      expect(states(context)).toEqual({ "1": "sent" });
+    });
+  });
+
+  test("停止の後に終わった送信の結果も、停止の処理で保存し直せる", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      enqueue(context, targetId, routeId, "1");
+      failSaving(context, 1);
+      const service = new DeliveryService(
+        context.routes,
+        context.deliveries,
+        createRecordingSender(),
+      );
+      await service.drain();
+
+      service.saveUnsavedOutcomes();
+
+      expect(states(context)).toEqual({ "1": "sent" });
+      expect(claimStates(context)).toEqual(["sent"]);
+    });
+  });
+
+  test("保存し直すまで行を更新し続け、ほかのプロセスに回収させない", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      jest.useFakeTimers({ now: NOW });
+      enqueue(context, targetId, routeId, "1");
+      const restore = failSaving(context, Number.POSITIVE_INFINITY);
+      const service = new DeliveryService(
+        context.routes,
+        context.deliveries,
+        createRecordingSender(),
+      );
+      await service.drain();
+      const other = createRecordingSender();
+
+      jest.advanceTimersByTime(10 * 60_000);
+      await new DeliveryService(context.routes, context.deliveries, other).drain();
+      expect(other.sent).toEqual([]);
+
+      restore();
+      jest.advanceTimersByTime(30_000);
+      expect(states(context)).toEqual({ "1": "sent" });
+      expect(jest.getTimerCount()).toBe(0);
+    });
+  });
+
+  test("送信が長引いている間は行を更新し続け、ほかのプロセスに回収させない", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      jest.useFakeTimers({ now: NOW });
+      enqueue(context, targetId, routeId, "1");
+      let finish: (() => void) | undefined;
+      const sending = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl() {
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          return { messageId: "m", embedLinks: null };
+        },
+      });
+      const other = createRecordingSender();
+      const drained = sending.drain();
+
+      jest.advanceTimersByTime(10 * 60_000);
+      await new DeliveryService(context.routes, context.deliveries, other).drain();
+      expect(other.sent).toEqual([]);
+
+      finish?.();
+      await drained;
+      expect(states(context)).toEqual({ "1": "sent" });
+    });
+  });
+});
+
+describe("送信中のまま残った行の回収", () => {
+  afterEach(() => setSystemTime());
+
+  test("更新が途絶えた行だけを送り直す", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      setSystemTime(NOW);
+      claim(context, targetId, routeId, "1");
+      const sender = createRecordingSender();
+      const service = new DeliveryService(context.routes, context.deliveries, sender);
+
+      setSystemTime(after(2 * 60_000));
+      await service.drain();
+      expect(sender.sent).toEqual([]);
+
+      setSystemTime(after(2 * 60_000 + 1));
+      await service.drain();
+      expect(sender.sent).toEqual(SENT_ONCE);
+      expect(states(context)).toEqual({ "1": "sent" });
+    });
+  });
+});
+
+describe("遅れて届いた送信の結果", () => {
+  test("前の回の失敗は次の回の状態を変えず、前の回の成功は送信済みにする", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      const first = claim(context, targetId, routeId, "1", "2026-09-05T00:00:00.000Z");
+      context.deliveries.recoverAbandoned(
+        "2026-09-05T00:05:00.000Z",
+        "2026-09-05T00:05:00.000Z",
+        [],
+      );
+      const second = context.deliveries.claimQueued(first.id, "2026-09-05T00:05:01.000Z")!;
+      const finishedAt = "2026-09-05T00:05:02.000Z";
+
+      context.deliveries.recordAttempt(first, { status: "failed", error: "late", finishedAt });
+      expect(states(context)).toEqual({ "1": "sending" });
+
+      context.deliveries.recordAttempt(first, { status: "sent", messageId: "first", finishedAt });
+      context.deliveries.recordAttempt(second, { status: "failed", error: "late", finishedAt });
+      expect(context.deliveries.listQueueByPostIds(["1"])).toMatchObject([
+        { state: "sent", discordMessageId: "first", lastError: null },
+      ]);
+    });
+  });
+
+  test("投稿先を消して番号が使い回された行には、結果も送信履歴も付けない", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      const removed = claim(context, targetId, routeId, "1", "2026-09-05T00:00:00.000Z");
+      context.routes.remove(targetId, "c");
+      const reused = context.routes.add({ targetId, guildId: "g", channelId: "other" }).route.id;
+      const current = claim(context, targetId, reused, "1", "2026-09-05T00:00:01.000Z");
+      expect({ id: current.id, routeId: current.routeId }).toEqual({
+        id: removed.id,
+        routeId: removed.routeId,
+      });
+
+      context.deliveries.recordAttempt(removed, {
+        status: "sent",
+        messageId: "removed",
+        finishedAt: "2026-09-05T00:00:02.000Z",
+      });
+
+      expect(states(context)).toEqual({ "1": "sending" });
+      expect(claimStates(context)).toEqual(["pending"]);
+      expect(context.deliveries.listRecent(10)).toEqual([]);
+    });
+  });
+});
+
+async function withRoute(
+  run: (context: TestContext, routeId: number, targetId: number) => Promise<void>,
+): Promise<void> {
+  const context = createTestContext();
+  try {
+    const targetId = addTarget(context, { handle: "example" });
+    const { route } = context.routes.add({ targetId, guildId: "g", channelId: "c" });
+    await run(context, route.id, targetId);
+  } finally {
+    context.db.close();
+  }
+}
+
+function enqueue(
+  context: TestContext,
+  targetId: number,
+  routeId: number,
+  postId: string,
+  queuedAt = NOW.toISOString(),
+): void {
+  enqueueDelivery(context, {
+    targetId,
+    routeId,
+    postId,
+    postUrl: `https://x.com/example/status/${postId}`,
+    kindsJson: '["posts"]',
+    postCreatedAt: "2026-09-05T00:00:00.000Z",
+    source: "internal_graphql",
+    sourceRecordId: Number(postId),
+    queuedAt,
+  });
+}
+
+/** 投入した行を、結果を保存しないまま送信中にする。 */
+function claim(
+  context: TestContext,
+  targetId: number,
+  routeId: number,
+  postId: string,
+  at = NOW.toISOString(),
+): QueuedDelivery {
+  enqueue(context, targetId, routeId, postId, at);
+  const { id } = context.deliveries.listQueueByPostIds([postId])[0]!;
+  return context.deliveries.claimQueued(id, at)!;
+}
+
+/** 結果の保存を、送信履歴へ書いた後で `times` 回だけ失敗させる。 */
+function failSaving(context: TestContext, times: number): () => void {
+  const record = context.deliveries.record.bind(context.deliveries);
+  let remaining = times;
+  context.deliveries.record = (input) => {
+    const saved = record(input);
+    if (remaining > 0) {
+      remaining -= 1;
+      throw new Error("database is locked");
+    }
+    return saved;
+  };
+  return () => {
+    remaining = 0;
+  };
+}
+
+function after(ms: number): Date {
+  return new Date(NOW.getTime() + ms);
+}
+
+function states(context: TestContext): Record<string, string> {
+  const rows = context.db.query("SELECT post_id, state FROM delivery_queue ORDER BY id").all();
+  return Object.fromEntries(
+    (rows as Array<{ post_id: string; state: string }>).map((row) => [row.post_id, row.state]),
+  );
+}
+
+function claimStates(context: TestContext): string[] {
+  const rows = context.db.query("SELECT state FROM delivery_claims ORDER BY id").all();
+  return (rows as Array<{ state: string }>).map((row) => row.state);
+}

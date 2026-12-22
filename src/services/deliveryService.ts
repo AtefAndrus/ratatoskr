@@ -1,9 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import type {
+  DeliveryOutcome,
   DeliveryRepository,
   DeliverySource,
   NewQueuedDelivery,
+  QueuedDelivery,
 } from "../db/repositories/deliveries";
 import type { GuildSettingsRepository } from "../db/repositories/guildSettings";
 import type { RouteRecord, RouteRepository } from "../db/repositories/routes";
@@ -17,6 +19,9 @@ import { noteActivity } from "../utils/stallWatch";
 import { createdAtFromPostId } from "../x/snowflake";
 
 const DELIVERY_RETRY_INTERVAL_MS = 30_000;
+const SENDING_HEARTBEAT_MS = 30_000;
+/** 送信中の行の更新が途絶えてから、送信していたプロセスが止まったとみなすまでの時間。更新の 3 回の失敗まで待つ。 */
+const SENDING_STALE_MS = 2 * 60_000;
 
 export interface DiscordPostSender {
   sendPostUrl(channelId: string, postUrl: string): Promise<SentPost>;
@@ -74,9 +79,15 @@ interface PreparedPost {
   filtered: number;
 }
 
-/** Discord 受理後から送信済み状態の保存までに停止した場合は、欠落を避けるため再送する。 */
+/**
+ * 送信の結果を DB に保存できなければ、プロセスの中に持ったまま保存し直す。
+ * 保存する前にプロセスが止まると、Discord が受理したか分からないので、欠落を避けるため再送する。
+ */
 export class DeliveryService {
   private draining: Promise<void> | null = null;
+  /** 送信中か、送り終えたのに結果を保存できていない行。DB ではどちらも送信中なので、回収の対象から外す。 */
+  private readonly unsettled = new Map<QueuedDelivery, DeliveryOutcome | null>();
+  private heartbeat: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly routes: RouteRepository,
@@ -84,9 +95,7 @@ export class DeliveryService {
     private readonly sender: DiscordPostSender,
     private readonly guildSettings: GuildSettingsRepository | null = null,
     private readonly embedRepair: EmbedRepairScheduler | null = null,
-  ) {
-    this.deliveries.recoverSending(new Date().toISOString());
-  }
+  ) {}
 
   async run(signal: AbortSignal, intervalMs = DELIVERY_RETRY_INTERVAL_MS): Promise<void> {
     while (!signal.aborted) {
@@ -215,6 +224,14 @@ export class DeliveryService {
   }
 
   private async drainReady(): Promise<void> {
+    this.saveUnsavedOutcomes();
+    noteActivity("delivery.recoverAbandoned");
+    const nowMs = Date.now();
+    this.deliveries.recoverAbandoned(
+      new Date(nowMs - SENDING_STALE_MS).toISOString(),
+      new Date(nowMs).toISOString(),
+      [...this.unsettled.keys()].map(({ id }) => id),
+    );
     noteActivity("delivery.listReadyIds");
     const readyIds = this.deliveries.listReadyIds();
     await this.sendReadyIds(readyIds);
@@ -230,70 +247,90 @@ export class DeliveryService {
 
   private async sendReadyIds(readyIds: readonly number[]): Promise<void> {
     for (const id of readyIds) {
-      const attemptedAt = new Date().toISOString();
       noteActivity(`delivery.claimQueued ${id}`);
-      const queued = this.deliveries.claimQueued(id, attemptedAt);
+      const queued = this.deliveries.claimQueued(id, new Date().toISOString());
       if (queued === null) continue;
+      this.unsettled.set(queued, null);
+      this.heartbeat ??= setInterval(() => this.keepUnsettled(), SENDING_HEARTBEAT_MS);
+      const outcome = await this.send(queued);
+      this.unsettled.set(queued, outcome);
+      // 保存に失敗しても抜けない。残りの行を送り、この結果は後で保存し直す。
+      this.saveOutcome(queued, outcome);
+    }
+  }
+
+  private async send(queued: QueuedDelivery): Promise<DeliveryOutcome> {
+    try {
+      const linkDomain = this.guildSettings?.get(queued.guildId).linkDomain ?? "x.com";
+      const sent = await this.sender.sendPostUrl(
+        queued.channelId,
+        rewritePostUrl(queued.postUrl, linkDomain),
+      );
+      const sentAtMs = Date.now();
+      if (isFxEmbedDomain(linkDomain)) this.scheduleEmbedRepair(queued.channelId, sent, sentAtMs);
+      metrics.increment("delivery.sent");
+      logger.info("Delivered post", {
+        source: queued.source,
+        channelId: queued.channelId,
+        postUrl: queued.postUrl,
+      });
+      const finishedAt = new Date(sentAtMs).toISOString();
+      return { status: "sent", messageId: sent.messageId, finishedAt };
+    } catch (error) {
+      metrics.increment("delivery.failed");
+      logger.warn("Delivery failed", {
+        channelId: queued.channelId,
+        postUrl: queued.postUrl,
+        error,
+      });
+      return { status: "failed", error: errorText(error), finishedAt: new Date().toISOString() };
+    }
+  }
+
+  private scheduleEmbedRepair(channelId: string, sent: SentPost, sentAtMs: number): void {
+    if (sent.embedLinks !== true) {
+      metrics.increment("embed_repair.ineligible");
+      return;
+    }
+    try {
+      this.embedRepair?.schedule({ channelId, messageId: sent.messageId, sentAtMs });
+    } catch (error) {
+      logger.warn("Embed repair scheduling failed", { channelId, error });
+    }
+  }
+
+  /** 保存できていない結果を保存し直す。停止のときは、すべての送信が終わってから DB を閉じる前に呼ぶ。 */
+  saveUnsavedOutcomes(): void {
+    for (const [queued, outcome] of this.unsettled) {
+      if (outcome !== null) this.saveOutcome(queued, outcome);
+    }
+  }
+
+  private saveOutcome(queued: QueuedDelivery, outcome: DeliveryOutcome): void {
+    try {
+      this.deliveries.recordAttempt(queued, outcome);
+    } catch (error) {
+      logger.error("Delivery result could not be saved; will retry", {
+        channelId: queued.channelId,
+        postUrl: queued.postUrl,
+        status: outcome.status,
+        error,
+      });
+      return;
+    }
+    this.unsettled.delete(queued);
+    if (this.unsettled.size > 0 || this.heartbeat === null) return;
+    clearInterval(this.heartbeat);
+    this.heartbeat = null;
+  }
+
+  private keepUnsettled(): void {
+    this.saveUnsavedOutcomes();
+    for (const queued of this.unsettled.keys()) {
       try {
-        const linkDomain = this.guildSettings?.get(queued.guildId).linkDomain ?? "x.com";
-        const sent = await this.sender.sendPostUrl(
-          queued.channelId,
-          rewritePostUrl(queued.postUrl, linkDomain),
-        );
-        const sentAtMs = Date.now();
-        this.deliveries.record({
-          source: queued.source,
-          sourceRecordId: queued.sourceRecordId,
-          routeId: queued.routeId,
-          attemptedAt,
-          status: "sent",
-          discordMessageId: sent.messageId,
-        });
-        this.deliveries.markQueueSent(
-          queued.id,
-          queued.routeId,
-          queued.postId,
-          sent.messageId,
-          new Date(sentAtMs).toISOString(),
-        );
-        if (isFxEmbedDomain(linkDomain)) {
-          if (sent.embedLinks === true) {
-            try {
-              this.embedRepair?.schedule({
-                channelId: queued.channelId,
-                messageId: sent.messageId,
-                sentAtMs,
-              });
-            } catch (error) {
-              logger.warn("Embed repair scheduling failed", { channelId: queued.channelId, error });
-            }
-          } else {
-            metrics.increment("embed_repair.ineligible");
-          }
-        }
-        metrics.increment("delivery.sent");
-        logger.info("Delivered post", {
-          source: queued.source,
-          channelId: queued.channelId,
-          postUrl: queued.postUrl,
-        });
+        this.deliveries.touchSending(queued, new Date().toISOString());
       } catch (error) {
-        const message = errorText(error);
-        this.deliveries.record({
-          source: queued.source,
-          sourceRecordId: queued.sourceRecordId,
-          routeId: queued.routeId,
-          attemptedAt,
-          status: "failed",
-          error: message,
-        });
-        this.deliveries.markQueueFailed(queued.id, message, new Date().toISOString());
-        metrics.increment("delivery.failed");
-        logger.warn("Delivery failed", {
-          channelId: queued.channelId,
-          postUrl: queued.postUrl,
-          error,
-        });
+        logger.warn("Delivery heartbeat failed", { channelId: queued.channelId, error });
       }
     }
   }
