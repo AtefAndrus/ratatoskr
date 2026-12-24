@@ -146,6 +146,16 @@ describe("受信アカウントの認証切れ判定", () => {
     expect(tracker.pending()).toBe("recovered");
   });
 
+  test("失敗の通知の送信中に回復したら、送り終えた後に回復を知らせる", () => {
+    const tracker = createTracker(1);
+    tracker.record("failed");
+    const failing = tracker.beginSend();
+    tracker.record("ok");
+    tracker.endSend(failing!, true);
+
+    expect(tracker.pending()).toBe("recovered");
+  });
+
   test("通知前に回復したときは何も知らせない", () => {
     const tracker = createTracker(3);
     tracker.record("failed");

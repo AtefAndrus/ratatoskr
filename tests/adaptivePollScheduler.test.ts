@@ -63,6 +63,17 @@ describe("適応ポーリングスケジューラ", () => {
     });
   });
 
+  test("別の対象でも、前の取得から3秒空ける", () => {
+    const scheduler = new AdaptivePollScheduler(["one", "two"], 0, noJitter);
+    scheduler.complete("one", { outcome: "empty" }, 29_000);
+
+    expect(scheduler.next(30_000)).toEqual({
+      target: "two",
+      scheduledAtMs: 32_000,
+      waitMs: 2_000,
+    });
+  });
+
   test("429ではreset時刻より前に別対象も実行しない", () => {
     const scheduler = new AdaptivePollScheduler(["one", "two"], 0, noJitter);
     scheduler.complete(
@@ -83,5 +94,15 @@ describe("適応ポーリングスケジューラ", () => {
     expect(scheduler.snapshot()[0]!.nextDueAtMs).toBe(30_000);
     scheduler.complete("unstable", { outcome: "error" }, 30_000);
     expect(scheduler.snapshot()[0]!.nextDueAtMs).toBe(90_000);
+  });
+
+  test("取得に成功したら、投稿の有無によらず次の失敗を最初の間隔から数え直す", () => {
+    for (const outcome of ["items", "empty"] as const) {
+      const scheduler = new AdaptivePollScheduler(["unstable"], 0, noJitter);
+      for (const step of ["error", "error", outcome, "error"] as const) {
+        scheduler.complete("unstable", { outcome: step }, 0);
+      }
+      expect(scheduler.snapshot()[0]!.nextDueAtMs).toBe(30_000);
+    }
   });
 });

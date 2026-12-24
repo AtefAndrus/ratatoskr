@@ -4,7 +4,7 @@ import type { ReceiverRecord } from "../src/db/repositories/receivers";
 import { WatchService, WatchServiceError } from "../src/services/watchService";
 import { addReceiver, createTestContext } from "./helpers/database";
 
-function createSupervisor(fail = false) {
+function createSupervisor(failingLabels: readonly string[] = []) {
   const calls: string[] = [];
   let reconciles = 0;
   return {
@@ -12,7 +12,7 @@ function createSupervisor(fail = false) {
     reconciles: () => reconciles,
     async configureTarget(receiver: ReceiverRecord, handle: string) {
       calls.push(`${receiver.label}:${handle}`);
-      if (fail) throw new Error("HTTP 403");
+      if (failingLabels.includes(receiver.label)) throw new Error("HTTP 403");
       return { userId: `id-${handle}`, handle, displayName: handle.toUpperCase() };
     },
     requestReconcile(): void {
@@ -43,7 +43,7 @@ describe("WatchService", () => {
   test("追加は X 側設定、対象登録、経路追加をまとめて行い、削除で経路が無くなれば監視を止める", async () => {
     const context = createTestContext();
     try {
-      addReceiver(context, "a");
+      const receiverA = addReceiver(context, "a");
       const receiverB = addReceiver(context, "b");
       const supervisor = createSupervisor();
       const service = new WatchService(
@@ -67,6 +67,7 @@ describe("WatchService", () => {
       });
       expect(supervisor.calls).toEqual(["a:example"]);
       expect(supervisor.reconciles()).toBe(1);
+      expect(context.targets.listUnconfiguredForReceiver(receiverA)).toEqual([]);
       expect(context.targets.listUnconfiguredForReceiver(receiverB)).toHaveLength(1);
 
       const second = await service.add({ handle: "example", guildId: "g1", channelId: "c1" });
@@ -105,6 +106,30 @@ describe("WatchService", () => {
     }
   });
 
+  test("X 側設定に失敗した受信アカウントがあれば、次の受信アカウントで設定する", async () => {
+    const context = createTestContext();
+    try {
+      addReceiver(context, "a");
+      addReceiver(context, "b");
+      const supervisor = createSupervisor(["a"]);
+      const service = new WatchService(
+        context.receivers,
+        context.targets,
+        context.routes,
+        supervisor,
+        context.guildSettings,
+      );
+
+      expect(await service.add({ handle: "example", guildId: "g", channelId: "c" })).toMatchObject({
+        created: true,
+        configuredBy: "b",
+      });
+      expect(supervisor.calls).toEqual(["a:example", "b:example"]);
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("全受信アカウントで X 側設定に失敗したらエラーを返す", async () => {
     const context = createTestContext();
     try {
@@ -113,7 +138,7 @@ describe("WatchService", () => {
         context.receivers,
         context.targets,
         context.routes,
-        createSupervisor(true),
+        createSupervisor(["a"]),
         context.guildSettings,
       );
       await expect(

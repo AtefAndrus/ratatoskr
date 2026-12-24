@@ -73,6 +73,23 @@ describe("ユーザー名の一意の制約を外す移行", () => {
       db.close();
     }
   });
+
+  test("続けて移行する途中で失敗したら、済んだ移行までのバージョンを残す", () => {
+    const db = new Database(":memory:", { strict: true });
+    try {
+      const exec = db.exec.bind(db);
+      db.exec = (sql: string) => {
+        if (sql.includes("RENAME TO watch_targets;")) throw new Error("broken");
+        return exec(sql);
+      };
+
+      expect(() => applyMigrations(db)).toThrow("broken");
+
+      expect(version(db)).toBe(8);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe("前の持ち主が監視対象に残っているユーザー名の /watch", () => {

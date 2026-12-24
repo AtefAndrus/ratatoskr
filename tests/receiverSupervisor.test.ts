@@ -1,8 +1,11 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 
+import * as autopush from "../src/autopush/client";
 import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
+import * as clientTransactionId from "../src/x/clientTransactionId";
 import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
-import { addReceiver, createTestContext, type TestContext } from "./helpers/database";
+import { addReceiver, addTarget, createTestContext, type TestContext } from "./helpers/database";
+import { advanceTimers } from "./helpers/timers";
 import { userResponse } from "./helpers/xUser";
 
 const SUMMARY = '{"receiver":"receiver-a","handle":"example"}';
@@ -164,5 +167,333 @@ describe("監視対象の設定で X とやり取りした記録", () => {
     );
 
     expect(outcome).toEqual(new Error("aborted=true"));
+  });
+});
+
+const SYNC_INTERVAL_MS = 60_000;
+
+/** 投稿を含まない、成功した取得の応答。 */
+const EMPTY_TIMELINE = {
+  data: { user: { result: { timeline: { timeline: { instructions: [] } } } } },
+};
+
+interface Supervised {
+  context: TestContext;
+  supervisor: ReceiverSupervisor;
+  /** 動いている AutoPush の受信。受信のループ 1 本につき 1 つある。 */
+  listening: string[];
+  /** 取得した受信アカウントの csrfToken と監視対象の組。古い順。 */
+  polls: Array<{ csrfToken: string; handle: string }>;
+  /** 取得の応答の状態コードを、その csrfToken の分だけ変える。最初の取得は 200 で済んでいる。 */
+  respondWith: (status: number, csrfToken?: string) => void;
+  /** 次からの取得に応答を返さずに止める。戻り値を呼ぶと、止めた応答を返す。 */
+  holdResponses: () => () => void;
+  /** その csrfToken での取得の回数がこの数になるまで時刻を進める。最後の取得は、応答の処理が済んだとは限らない。 */
+  advanceToPoll: (count: number, csrfToken?: string) => Promise<void>;
+}
+
+/** 条件が成り立つまで時刻を進める。 */
+async function advanceUntil(condition: () => boolean): Promise<void> {
+  for (let second = 0; !condition() && second < 3_600; second += 1) await advanceTimers(1_000);
+  expect(condition()).toBe(true);
+}
+
+/** 購読を登録済みで、すべての監視対象を設定済みの受信アカウントを足す。 */
+function addReadyReceiver(context: TestContext, label: string, csrfToken: string): void {
+  const { id } = context.receivers.add(label, { authToken: "auth", csrfToken });
+  context.receivers.savePushSubscription(
+    id,
+    { uaid: "uaid", channelId: "channel", endpoint: "https://push.example/1" },
+    { privateKeyJwk: {}, publicKey: "p256dh", authSecret: "secret" },
+  );
+  context.receivers.markPushRegistered(id, "2026-09-05T00:00:00.000Z");
+  for (const target of context.targets.listEnabled()) {
+    context.targets.markReceiverConfigured(id, target.id);
+  }
+}
+
+/**
+ * 既定では受信アカウント 1 つと監視対象 1 つで監督を動かし、外との通信は偽物に差し替える。
+ * 監督は通信の失敗を記録して動き続けるので、予定に無い通信は、最後にまとめて確認する。
+ */
+async function supervise(
+  run: (supervised: Supervised) => Promise<void>,
+  sendAlert: (message: string) => Promise<void> = async () => undefined,
+  prepare: (context: TestContext) => void = (context) => {
+    addTarget(context);
+    addReadyReceiver(context, "receiver-a", "csrf");
+  },
+): Promise<void> {
+  jest.useFakeTimers();
+  const context = createTestContext();
+  prepare(context);
+
+  const listening: string[] = [];
+  const polls: Supervised["polls"] = [];
+  const statuses = new Map<string, number>();
+  const unexpected: string[] = [];
+  const gates: Array<PromiseWithResolvers<void>> = [];
+  const spies = [
+    spyOn(autopush, "listenAutopush").mockImplementation(async (session, _onMessage, signal) => {
+      listening.push(session.uaid);
+      await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
+      listening.pop();
+    }),
+    spyOn(autopush, "registerAutopush").mockImplementation(async () => {
+      unexpected.push("registerAutopush");
+      throw new Error("予定に無い登録");
+    }),
+    spyOn(InternalGraphqlConfigurationProvider.prototype, "get").mockResolvedValue({
+      operations: {
+        UserTweetsAndReplies: { queryId: "query", features: {} },
+        TweetResultByRestId: { queryId: "lookup", features: {} },
+      },
+      pairs: [{ verification: "AQID", animationKey: "k" }],
+    }),
+    // 本物は別スレッドでハッシュを計算するので、偽の時計を進める間に終わるとは限らない。
+    spyOn(clientTransactionId, "generateClientTransactionId").mockResolvedValue("transaction"),
+    spyOn(globalThis, "fetch").mockImplementation((async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const headers = new Headers(init?.headers);
+      const csrfToken = headers.get("x-csrf-token");
+      const handle = /^https:\/\/x\.com\/(\w+)\/with_replies$/.exec(
+        headers.get("referer") ?? "",
+      )?.[1];
+      if (
+        !url.startsWith("https://x.com/i/api/graphql/query/UserTweetsAndReplies?") ||
+        csrfToken === null ||
+        handle === undefined
+      ) {
+        unexpected.push(url);
+        throw new Error("予定に無い要求");
+      }
+      polls.push({ csrfToken, handle });
+      const status = statuses.get(csrfToken) ?? 200;
+      await gates.at(-1)?.promise;
+      return Response.json(EMPTY_TIMELINE, { status });
+    }) as typeof fetch),
+  ];
+  const supervisor = new ReceiverSupervisor({
+    ...context,
+    delivery: null,
+    internalGraphqlConfiguration: new InternalGraphqlConfigurationProvider(() => {}),
+    internalPollEnabled: true,
+    alerts: { sendAlert },
+  });
+  const controller = new AbortController();
+  const running = supervisor.run(controller.signal);
+  try {
+    await advanceUntil(() => polls.length > 0);
+    await run({
+      context,
+      supervisor,
+      listening,
+      polls,
+      respondWith: (status, csrfToken = "csrf") => {
+        statuses.set(csrfToken, status);
+      },
+      holdResponses: () => {
+        const gate = Promise.withResolvers<void>();
+        gates.push(gate);
+        return gate.resolve;
+      },
+      advanceToPoll: async (count, csrfToken = "csrf") => {
+        const polled = () => polls.filter((poll) => poll.csrfToken === csrfToken).length;
+        await advanceUntil(() => polled() >= count);
+        expect(polled()).toBe(count);
+      },
+    });
+    expect(unexpected).toEqual([]);
+  } finally {
+    controller.abort();
+    for (const gate of gates) gate.resolve();
+    await running;
+    for (const spy of spies) spy.mockRestore();
+    context.db.close();
+  }
+}
+
+describe("受信アカウントの変更の反映", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("認証情報を更新したら、受信のループを新しい認証情報の 1 本に入れ替える", async () => {
+    await supervise(
+      async ({ context, supervisor, listening, polls, advanceToPoll, holdResponses }) => {
+        const polledWithNext = () => polls.some(({ csrfToken }) => csrfToken === "next");
+        await advanceTimers(SYNC_INTERVAL_MS + 1_000);
+        expect(listening).toEqual(["uaid"]);
+        expect(new Set(polls.map(({ csrfToken }) => csrfToken))).toEqual(new Set(["csrf"]));
+
+        const release = holdResponses();
+        await advanceToPoll(polls.length + 1);
+        context.receivers.updateCredentials("receiver-a", { authToken: "auth", csrfToken: "next" });
+        await advanceUntil(() => listening.length === 0 || polledWithNext());
+        await advanceTimers(SYNC_INTERVAL_MS + 1_000);
+        expect(polledWithNext()).toBe(false);
+
+        // 次の周期まではまだ間があるので、周期を待つと間に合わない。
+        const releasedAtMs = Date.now();
+        release();
+        await advanceToPoll(1, "next");
+        expect(Date.now() - releasedAtMs).toBeLessThan(SYNC_INTERVAL_MS / 2);
+        expect(listening).toEqual(["uaid"]);
+        expect(supervisor.statuses()).toHaveLength(1);
+      },
+    );
+  });
+
+  test("受信アカウントを無効にしたら、受信のループを止める", async () => {
+    await supervise(async ({ context, supervisor, listening }) => {
+      context.receivers.setEnabled("receiver-a", false);
+      await advanceUntil(() => listening.length === 0);
+      await advanceTimers(SYNC_INTERVAL_MS + 1_000);
+
+      expect(listening).toEqual([]);
+      expect(supervisor.statuses()).toEqual([]);
+    });
+  });
+});
+
+describe("認証の切れた受信アカウントの担当", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("取得を拒否され続けた受信アカウントの監視対象は、残りの受信アカウントが取得し始める", async () => {
+    const handles = ["one", "two", "three", "four", "five", "six"];
+    const labels = ["a", "b", "c"];
+    await supervise(
+      async ({ polls, respondWith }) => {
+        const polledHandles = async (): Promise<Record<string, string[]>> => {
+          polls.length = 0;
+          await advanceTimers(30 * 60_000);
+          return Object.fromEntries(
+            labels.map((csrfToken) => [
+              csrfToken,
+              handles.filter((handle) =>
+                polls.some((poll) => poll.csrfToken === csrfToken && poll.handle === handle),
+              ),
+            ]),
+          );
+        };
+        // 起動した直後は、受信アカウントが出そろう前の分け方で取得する。
+        await advanceTimers(60_000);
+        const before = await polledHandles();
+        // どの対象も 3 つのうち 2 つが担当するので、担当の最も少ない受信アカウントは必ず全対象を持たない。
+        // その足りない対象は残りの 2 つがどちらも持つので、どちらが拒否されても、足りない側が引き継ぐ。
+        const [taking, refused, other] = labels.toSorted(
+          (left, right) => before[left]!.length - before[right]!.length,
+        ) as [string, string, string];
+        expect(before[taking]!.length).toBeLessThan(handles.length);
+
+        respondWith(401, refused);
+        await advanceTimers(30 * 60_000);
+
+        const after = await polledHandles();
+        expect(after[taking]).toEqual(handles);
+        expect(after[refused]).toEqual(before[refused]);
+        expect(after[other]).toEqual(handles);
+      },
+      undefined,
+      (context) => {
+        for (const handle of handles) addTarget(context, { handle });
+        for (const label of labels) addReadyReceiver(context, label, label);
+      },
+    );
+  });
+});
+
+describe("受信アカウントの認証切れの通知", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("取得が 3 回続けて拒否されたら 1 回だけ知らせ、取得できたら回復を知らせる", async () => {
+    const alerts: string[] = [];
+    await supervise(
+      async ({ polls, respondWith, advanceToPoll }) => {
+        respondWith(401);
+        await advanceUntil(() => alerts.length > 0);
+        expect(polls).toHaveLength(4);
+        expect(alerts).toEqual([expect.stringContaining("認証が切れている")]);
+        await advanceToPoll(6);
+        expect(alerts).toHaveLength(1);
+
+        respondWith(200);
+        await advanceUntil(() => alerts.length > 1);
+        expect(polls).toHaveLength(7);
+        expect(alerts.slice(1)).toEqual([expect.stringContaining("回復した")]);
+      },
+      async (message) => {
+        alerts.push(message);
+      },
+    );
+  });
+
+  test("通知を送れなければ 5 分空けて送り直し、送り直す間に回復していたら続けて回復を知らせる", async () => {
+    const attempts: Array<{ message: string; atMs: number }> = [];
+    const accepted = Promise.withResolvers<void>();
+    await supervise(
+      async ({ polls, respondWith, advanceToPoll }) => {
+        respondWith(401);
+        await advanceUntil(() => attempts.length > 0);
+        expect(polls).toHaveLength(4);
+        await advanceUntil(() => attempts.length > 1);
+        expect(attempts[1]?.message).toContain("認証が切れている");
+        expect(attempts[1]!.atMs - attempts[0]!.atMs).toBeGreaterThanOrEqual(5 * 60_000);
+
+        respondWith(200);
+        // 2 回目の取得が始まれば、1 回目の応答の処理は済んでいる。
+        await advanceToPoll(polls.length + 2);
+        expect(attempts).toHaveLength(2);
+        const polled = polls.length;
+        accepted.resolve();
+        await advanceUntil(() => attempts.length > 2);
+        expect(polls).toHaveLength(polled);
+        expect(attempts.slice(2).map(({ message }) => message)).toEqual([
+          expect.stringContaining("回復した"),
+        ]);
+      },
+      async (message) => {
+        attempts.push({ message, atMs: Date.now() });
+        if (attempts.length === 1) throw new Error("Discord down");
+        if (attempts.length === 2) await accepted.promise;
+      },
+    );
+  });
+
+  test("受信アカウントを削除して同じ名前で登録し直したら、前の連続失敗を引き継がない", async () => {
+    const alerts: string[] = [];
+    await supervise(
+      async ({ context, polls, respondWith, advanceToPoll }) => {
+        respondWith(401);
+        await advanceToPoll(3);
+        // 入れ替わるまでに 3 回目の拒否があると、前の受信アカウントの通知が出る。
+        respondWith(500);
+        // 次の取得が始まれば、2 回目の拒否の処理は済んでいる。
+        await advanceToPoll(4);
+        respondWith(401, "next");
+        context.receivers.remove("receiver-a");
+        addReadyReceiver(context, "receiver-a", "next");
+
+        await advanceUntil(() => alerts.length > 0);
+        expect(polls.filter(({ csrfToken }) => csrfToken === "next")).toHaveLength(3);
+        expect(alerts).toEqual([expect.stringContaining("認証が切れている")]);
+      },
+      async (message) => {
+        alerts.push(message);
+      },
+      (context) => {
+        addTarget(context);
+        addReadyReceiver(context, "receiver-a", "csrf");
+        // 登録し直した行と作成時刻が必ず違うようにする。時刻は SQLite が付けるので、偽の時計では進まない。
+        context.db.query("UPDATE receivers SET created_at = '2026-09-01T00:00:00.000Z'").run();
+      },
+    );
   });
 });

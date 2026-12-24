@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test";
 
 import { BacklogRepository } from "../src/db/repositories/backlog";
 import type { StoredTargetPost } from "../src/db/repositories/internalGraphql";
@@ -7,6 +7,7 @@ import {
   InternalPollCollector,
 } from "../src/pipeline/internalPollCollector";
 import { DeliveryService } from "../src/services/deliveryService";
+import { AdaptivePollScheduler } from "../src/x/adaptivePollScheduler";
 import type { InternalTimelineFetchResult } from "../src/x/internalGraphql";
 import {
   addReceiver,
@@ -14,8 +15,10 @@ import {
   createRecordingSender,
   createTestContext,
   setRouteCreatedAt,
+  type TestContext,
 } from "./helpers/database";
 import { timelinePost, timelineResult } from "./helpers/timeline";
+import { advanceTimers } from "./helpers/timers";
 
 describe("内部 GraphQL からの Discord 通知", () => {
   test("投稿先の登録前の投稿は送らず、登録後の投稿だけを送る", async () => {
@@ -187,6 +190,35 @@ describe("内部 GraphQL からの Discord 通知", () => {
         lastError: null,
       });
       expect(context.observations.listRecent(10)).toHaveLength(1);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("応答に混ざる他人の投稿は送らない", async () => {
+    const context = createTestContext();
+    try {
+      const target = addTarget(context, { userId: "42", handle: "example" });
+      context.routes.add({ targetId: target, guildId: "g", channelId: "c1" });
+      setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
+      const sender = createRecordingSender();
+      const controller = new AbortController();
+      const collector = createCollector(context, {
+        delivery: new DeliveryService(context.routes, context.deliveries, sender),
+        fetch: () => {
+          controller.abort();
+          return timelineResult({
+            posts: [
+              timelinePost({ postId: "600", authorUserId: "7", authorHandle: "someone" }),
+              timelinePost({ postId: "601" }),
+            ],
+          });
+        },
+      });
+
+      await collector.run(controller.signal);
+
+      expect(sender.sent).toEqual(["c1:https://x.com/example/status/601"]);
     } finally {
       context.db.close();
     }
@@ -412,6 +444,145 @@ describe("内部 GraphQL からの Discord 通知", () => {
     }
   });
 });
+
+describe("定期の取得の間隔", () => {
+  const NOW = new Date("2026-09-05T00:00:00.000Z");
+
+  afterEach(() => {
+    jest.useRealTimers();
+    setSystemTime();
+  });
+
+  test("取得が例外で終わっても、失敗の間隔を空けて取得を続ける", async () => {
+    const context = createTestContext();
+    const controller = new AbortController();
+    jest.useFakeTimers({ now: NOW });
+    try {
+      addTarget(context, { userId: "42", handle: "example" });
+      const elapsedMs: number[] = [];
+      const collector = createCollector(context, {
+        scheduler: createScheduler(),
+        fetch: () => {
+          elapsedMs.push(Date.now() - NOW.getTime());
+          if (elapsedMs.length === 1) throw new Error("disk full");
+          controller.abort();
+          return timelineResult();
+        },
+      });
+
+      const running = collector.run(controller.signal);
+      await advanceTimers(60_000);
+      controller.abort();
+      await running;
+
+      expect(elapsedMs).toEqual([0, 30_000]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("取得中に担当から外れた対象は、予定からも外す", async () => {
+    const context = createTestContext();
+    const controller = new AbortController();
+    jest.useFakeTimers({ now: NOW });
+    try {
+      const removed = addTarget(context, { userId: "42", handle: "removed" });
+      addTarget(context, { userId: "43", handle: "kept" });
+      const scheduler = createScheduler();
+      const polled: Array<{ userId: string; scheduled: string[] }> = [];
+      const collector = createCollector(context, {
+        scheduler,
+        fetch: (userId) => {
+          polled.push({ userId, scheduled: scheduler.snapshot().map(({ target }) => target) });
+          if (polled.length === 1) context.targets.setEnabled(removed, false);
+          // 予定に残ると、外れた対象の時刻が来たところで待たずに回り続け、テストが終わらない。
+          else controller.abort();
+          return timelineResult();
+        },
+      });
+
+      const running = collector.run(controller.signal);
+      await advanceTimers(10_000);
+      controller.abort();
+      await running;
+
+      expect(polled).toEqual([
+        { userId: "42", scheduled: ["42", "43"] },
+        { userId: "43", scheduled: ["43"] },
+      ]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("応答の結果に応じて、次の取得までの間隔を決める", async () => {
+    setSystemTime(NOW);
+    expect({
+      newPost: await waitAfterPoll({ posts: [timelinePost()] }),
+      noPost: await waitAfterPoll({}),
+      httpError: await waitAfterPoll({ responseStatus: 500, error: "HTTP 500" }),
+      unreadable: await waitAfterPoll({ parseError: "unreadable" }),
+      rateLimitedWithoutReset: await waitAfterPoll({ responseStatus: 429, error: "HTTP 429" }),
+      nearlyExhausted: await waitAfterPoll({
+        rateLimitRemaining: 10,
+        rateLimitResetAt: "2026-09-05T00:10:00.000Z",
+      }),
+    }).toEqual({
+      newPost: 60_000,
+      noPost: 90_000,
+      httpError: 30_000,
+      unreadable: 30_000,
+      rateLimitedWithoutReset: 15 * 60_000,
+      nearlyExhausted: 10 * 60_000,
+    });
+  });
+});
+
+function createScheduler(): AdaptivePollScheduler {
+  return new AdaptivePollScheduler([], Date.now(), { intervalJitterRatio: 0, resetJitterMs: 0 });
+}
+
+/** 1 回だけ取得させ、次の取得までの待ち時間を返す。時刻を止めてから呼ぶ。 */
+async function waitAfterPoll(fields: Partial<InternalTimelineFetchResult>): Promise<number> {
+  const context = createTestContext();
+  try {
+    addTarget(context, { userId: "42", handle: "example" });
+    const controller = new AbortController();
+    const scheduler = createScheduler();
+    const collector = createCollector(context, {
+      scheduler,
+      fetch: () => {
+        controller.abort();
+        return timelineResult(fields);
+      },
+    });
+    await collector.run(controller.signal);
+    return scheduler.next()!.waitMs;
+  } finally {
+    context.db.close();
+  }
+}
+
+function createCollector(
+  context: TestContext,
+  options: {
+    fetch: (userId: string) => InternalTimelineFetchResult;
+    delivery?: DeliveryService;
+    scheduler?: AdaptivePollScheduler;
+  },
+): InternalPollCollector {
+  return new InternalPollCollector({
+    receiverId: addReceiver(context),
+    receiverLabel: "receiver-a",
+    client: { fetchUserTweetsAndReplies: async (target) => options.fetch(target.userId) },
+    targets: context.targets,
+    observations: context.observations,
+    backlog: context.backlog,
+    delivery: options.delivery ?? null,
+    selectTargets: (targets) => targets,
+    ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
+  });
+}
 
 function createPost(
   id: number,

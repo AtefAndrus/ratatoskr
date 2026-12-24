@@ -28,10 +28,12 @@ test("稼働記録の開始、最終確認、停止を保存し、id で続き�
         stopReason: null,
       },
     ]);
+    const second = runs.start("1.1.0", stoppedAt);
     runs.heartbeat(first, lastSeenAt);
     runs.stop(first, "SIGTERM", stoppedAt);
-    const second = runs.start("1.1.0", stoppedAt);
-    expect(runs.listRecent(1)).toMatchObject([{ id: second, stoppedAt: null }]);
+    expect(runs.listRecent(1)).toMatchObject([
+      { id: second, lastSeenAt: stoppedAt.toISOString(), stoppedAt: null },
+    ]);
     expect(runs.listRecent(1, second)).toEqual([
       {
         id: first,

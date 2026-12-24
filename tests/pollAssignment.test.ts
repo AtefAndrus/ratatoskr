@@ -86,13 +86,30 @@ describe("監視対象の受信アカウントへの振り分け", () => {
     expect(total).toBeLessThan(few.length * receiverIds.length);
   });
 
-  test("担当ゼロの受信が選ぶ 1 件は受信ごとに決まっていて変わらない", () => {
-    const few = [{ id: 10 }, { id: 20 }, { id: 30 }];
-    const receiverIds = Array.from({ length: 8 }, (_, index) => index + 1);
-    for (const receiverId of receiverIds) {
-      const first = assignTargets(few, receiverId, receiverIds);
-      expect(assignTargets(few, receiverId, receiverIds)).toEqual(first);
-    }
+  test("担当ゼロの受信が選ぶ 1 件は、同じ対象に集まらない", () => {
+    const few = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    const receiverIds = Array.from({ length: 30 }, (_, index) => index + 1);
+    // 担当は対象ごとに決まるので、対象を増やしても few のどれも担当しない受信が、few だけのときに担当ゼロになる。
+    const idle = receiverIds.filter(
+      (receiverId) =>
+        !assignTargets(targets, receiverId, receiverIds).some(({ id }) =>
+          few.some((target) => target.id === id),
+        ),
+    );
+    const picked = idle.flatMap((receiverId) =>
+      assignTargets(few, receiverId, receiverIds).map(({ id }) => id),
+    );
+    expect(picked).toHaveLength(idle.length);
+    expect(new Set(picked).size).toBeGreaterThan(1);
+  });
+
+  test("担当ゼロの受信が選ぶ 1 件は、同じ引数なら変わらない", () => {
+    const few = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    // 対象 3 件を 2 台ずつが担当するので、10 台のうち 4 台以上は担当ゼロになる。
+    const receiverIds = Array.from({ length: 10 }, (_, index) => index + 1);
+    const assign = () => receiverIds.map((id) => assignTargets(few, id, receiverIds));
+    const first = assign();
+    for (let round = 0; round < 10; round += 1) expect(assign()).toEqual(first);
   });
 
   test("一覧が空、または自分が載っていないときは全対象を持つ", () => {
@@ -101,7 +118,8 @@ describe("監視対象の受信アカウントへの振り分け", () => {
   });
 
   test("対象が無ければ空を返す", () => {
-    expect(assignTargets([], 1, [1, 2, 3])).toEqual([]);
+    // Bun の toEqual は [undefined] と [] を区別しない。
+    expect(assignTargets([], 1, [1, 2, 3])).toHaveLength(0);
   });
 });
 
