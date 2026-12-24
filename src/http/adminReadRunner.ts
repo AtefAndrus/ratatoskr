@@ -34,15 +34,16 @@ async function readStderr(
   return new TextDecoder().decode(tail);
 }
 
+const DEADLINE_MS = 20_000;
+
 export function createChildProcessAdminReader(
-  options: { command?: string[]; deadlineMs?: number } = {},
+  options: { command?: string[] } = {},
 ): (request: AdminReadRequest) => Promise<AdminReadResponse> {
   const command = options.command ?? [
     process.execPath,
     "run",
     fileURLToPath(new URL("../admin/readCommand.ts", import.meta.url)),
   ];
-  const deadlineMs = options.deadlineMs ?? 20_000;
 
   return async (request) => {
     if (running) {
@@ -64,7 +65,7 @@ export function createChildProcessAdminReader(
       child?.kill("SIGKILL");
       // 終了した子から継承されたパイプが開いたままでも、読み取りを期限後に待ち続けない。
       void cancelOutput();
-    }, deadlineMs);
+    }, DEADLINE_MS);
     try {
       child = Bun.spawn({
         cmd: command,
@@ -80,7 +81,7 @@ export function createChildProcessAdminReader(
         readOutput(stdoutReader),
         readStderr(stderrReader),
       ]);
-      if (timedOut || performance.now() - startedAt >= deadlineMs)
+      if (timedOut || performance.now() - startedAt >= DEADLINE_MS)
         return errorResponse(504, "Admin database read deadline exceeded");
       if (exitCode !== 0) {
         logger.error("Admin database reader failed", { exitCode, stderr });

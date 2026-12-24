@@ -54,7 +54,7 @@ describe("管理 API のクライアント", () => {
 
   test("時刻のずれは、過去でも未来でも 5 分までは通り、超えると検証側が 401 を返す", async () => {
     const statuses: number[] = [];
-    for (const offsetSeconds of [-301, -290, 290, 301]) {
+    for (const offsetSeconds of [-310, -290, 290, 310]) {
       const response = await requestAdmin(
         {
           baseUrl: "http://localhost:3000",

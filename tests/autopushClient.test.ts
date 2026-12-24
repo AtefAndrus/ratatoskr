@@ -221,6 +221,7 @@ describe("AutoPushの接続", () => {
           "ack",
           "ack",
         ]);
+        expect(sockets[0]?.sent[0]).toMatchObject({ uaid: session.uaid });
       },
     );
     expect(events).toEqual(["connected", "1", "2"]);

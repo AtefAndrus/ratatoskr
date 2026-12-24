@@ -94,6 +94,9 @@ describe("release-publish.sh の sync_local", () => {
       git(repo, ["config", "core.fsmonitor", join(dir, "fsmonitor")]);
       const update = (options: string[]): Record<string, boolean> => {
         git(repo, [...options, "update-ref", "refs/heads/updated", "HEAD"]);
+        expect(git(repo, ["rev-parse", "refs/heads/updated"])).toBe(
+          git(repo, ["rev-parse", "HEAD"]),
+        );
         git(repo, [...options, "update-ref", "-d", "refs/heads/updated"]);
         git(repo, [...options, "reset", "--quiet", "--", "file"]);
         return { hook: existsSync(markers.hook), fsmonitor: existsSync(markers.fsmonitor) };

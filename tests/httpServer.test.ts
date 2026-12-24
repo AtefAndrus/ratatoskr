@@ -25,7 +25,16 @@ beforeEach(() => {
         },
       } as unknown as Client,
       port: 0,
-      receiverStatuses: () => [],
+      receiverStatuses: () => [
+        {
+          label: "main",
+          autopushConnected: false,
+          pushRegisteredAt: null,
+          lastNotificationAt: "2026-09-03T00:00:00.000Z",
+          lastError: "切断",
+          internalPoll: null,
+        },
+      ],
       adminRouter: async (request) => new Response(`admin ${new URL(request.url).pathname}`),
     });
   } finally {
@@ -40,13 +49,19 @@ afterEach(async () => {
 const get = async (path: string): Promise<Response> => await fetch(new URL(path, server.url));
 
 describe("HTTP サーバー", () => {
-  test("/health は、Discord につながっている間だけ 200 を返す", async () => {
+  test("/health は、受信の状態によらず、Discord につながっている間だけ 200 を返す", async () => {
     const healthy = await get("/health");
     expect(healthy.status).toBe(200);
-    expect(await healthy.json()).toMatchObject({
-      status: "ok",
-      discord: { connected: true, ping: 42 },
-    });
+    const body = (await healthy.json()) as { receivers: unknown };
+    expect(body).toMatchObject({ status: "ok", discord: { connected: true, ping: 42 } });
+    // 認証の無い応答なので、受信アカウントの詳しい状態は載せない
+    expect(body.receivers).toEqual([
+      {
+        label: "main",
+        autopushConnected: false,
+        lastNotificationAt: "2026-09-03T00:00:00.000Z",
+      },
+    ]);
 
     Object.assign(discord, { ready: false, ping: -1 });
     const unhealthy = await get("/health");
