@@ -155,6 +155,7 @@ bun dev
 | [docs/commands.md](docs/commands.md) | `/watch` のオプションと絞り込みの動き |
 | [docs/deployment.md](docs/deployment.md) | Docker と Kubernetes での運用、イメージの公開、トラブルシューティング |
 | [docs/how-it-works.md](docs/how-it-works.md) | 投稿を見つけて送る仕組み、保存するデータ、制約 |
+| [docs/verification.md](docs/verification.md) | 投稿が抜けない条件と二重に送らない条件、それを確認するモデル検査 |
 | [docs/admin-api.md](docs/admin-api.md) | 稼働状態と保存したデータを読む管理 API |
 | [CHANGELOG.md](CHANGELOG.md) | バージョンごとの変更 |
 
