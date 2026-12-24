@@ -325,6 +325,117 @@ describe("停止中投稿の補完", () => {
     }
   });
 
+  test("補完の途中で止まり、最新のページが前回の取得まで届かなければ、最新のページから補完し直す", async () => {
+    const context = createTestContext();
+    try {
+      const receiverId = addReceiver(context);
+      const targetId = addTarget(context, { userId: "42", handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
+      context.backlog.ensure(targetId, "2026-09-02T00:00:00.000Z");
+      context.backlog.startFromLatest(targetId, "first", "2026-09-02T00:00:00.000Z");
+      context.backlog.savePage({
+        targetId,
+        receiverId,
+        requestedCursor: "first",
+        bottomCursor: "before-stop",
+        regularPostIds: [],
+        unpinnedPostTimesMs: [null],
+        hasUnknownEntries: false,
+        now: "2026-09-02T00:00:00.000Z",
+      });
+      seedSuccessfulObservation(context.db, receiverId, targetId, [], "2026-09-02T00:00:00.000Z");
+      const offline = [
+        "2026-09-02T04:00:00.000Z",
+        "2026-09-02T03:00:00.000Z",
+        "2026-09-02T02:00:00.000Z",
+      ].map((createdAt) => postAt(postIdAt(createdAt), createdAt));
+      const unfinished = postAt(postIdAt("2026-09-01T12:00:00.000Z"), "2026-09-01T12:00:00.000Z");
+      const oldPostOfOther = { ...unfinished, authorUserId: "99" };
+      const pages = new Map<string | null, InternalTimelineFetchResult>([
+        [
+          null,
+          page(
+            [offline[0]!, oldPostOfOther],
+            "gap",
+            [offline[0]!.postId, oldPostOfOther.postId],
+            499,
+          ),
+        ],
+        [
+          "gap",
+          page(
+            offline.slice(1),
+            "rest",
+            offline.slice(1).map((value) => value.postId),
+            498,
+          ),
+        ],
+        ["rest", page([unfinished], null, [unfinished.postId], 497)],
+      ]);
+      const controller = new AbortController();
+      const requests: Array<string | null> = [];
+      const sender = createRecordingSender();
+      const collector = new InternalPollCollector({
+        receiverId,
+        receiverLabel: "receiver-a",
+        client: {
+          async fetchUserTweetsAndReplies(_target, cursor) {
+            requests.push(cursor ?? null);
+            if (cursor === "rest" || requests.length > 10) controller.abort();
+            return pages.get(cursor ?? null) ?? page([], null, [], 496);
+          },
+        },
+        targets: context.targets,
+        observations: context.observations,
+        backlog: context.backlog,
+        delivery: new DeliveryService(context.routes, context.deliveries, sender),
+        selectTargets: (targets) => targets,
+        scheduler: fastScheduler(),
+      });
+
+      await collector.run(controller.signal);
+
+      expect(requests).toEqual([null, "gap", null, "rest"]);
+      expect(sender.sent).toEqual(
+        [...offline, unfinished].map((value) => `c:https://x.com/example/status/${value.postId}`),
+      );
+      expect(context.backlog.get(targetId)).toMatchObject({
+        state: "complete",
+        pagesFetched: 2,
+        seenCursors: ["gap", "rest"],
+      });
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("補完し直すべきページに次のカーソルが無ければ、次の通常取得で決め直す", () => {
+    const context = createTestContext();
+    try {
+      const targetId = addTarget(context);
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      context.backlog.ensure(targetId, "2026-09-02T00:00:00.000Z");
+      context.backlog.startFromLatest(targetId, "before-stop", "2026-09-02T00:00:00.000Z");
+      const latest = (bottomCursor: string | null): void => {
+        expect(context.backlog.prepareForStartup(targetId)).toBe(true);
+        context.backlog.startFromLatestOnce(
+          targetId,
+          { bottomCursor, ownRegularPostIds: [] },
+          "2026-09-03T00:00:00.000Z",
+        );
+      };
+
+      latest(null);
+      expect(context.backlog.get(targetId)?.nextCursor).toBe("before-stop");
+      latest("latest");
+      expect(context.backlog.get(targetId)?.nextCursor).toBe("latest");
+      expect(context.backlog.prepareForStartup(targetId)).toBe(false);
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("期限内の競合を拒否し、1分のリース期限から別受信へ引き継ぐ", () => {
     const context = createTestContext();
     try {
@@ -399,6 +510,11 @@ describe("停止中投稿の補完", () => {
       setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       context.backlog.ensure(targetId);
       context.backlog.startFromLatest(targetId, "cursor-1", "2026-09-03T00:00:00.000Z");
+      seedSuccessfulObservation(context.db, receiverA, targetId, [], "2026-09-03T00:00:00.000Z");
+      const alreadyFetched = postAt(
+        postIdAt("2026-08-31T00:00:00.000Z"),
+        "2026-08-31T00:00:00.000Z",
+      );
       const controller = new AbortController();
       const requests: Array<string | null> = [];
       const client = {
@@ -408,7 +524,7 @@ describe("停止中投稿の補完", () => {
         ): Promise<InternalTimelineFetchResult> {
           requests.push(cursor ?? null);
           return cursor === undefined
-            ? page([], "unused-latest-cursor", [], 499)
+            ? page([alreadyFetched], "unused-latest-cursor", [alreadyFetched.postId], 499)
             : page([post("1"), post("2")], "cursor-2", ["1", "2"], 498);
         },
       };

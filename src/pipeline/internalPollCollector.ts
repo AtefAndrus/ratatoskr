@@ -288,7 +288,19 @@ export class InternalPollCollector {
     const failure = result.error ?? result.parseError;
     if (mode.kind === "latest") {
       if (mode.initializesBacklog && failure === null) {
-        this.deps.backlog.startFromLatestOnce(target.id, result.bottomCursor, result.completedAt);
+        const ownPostIds = new Set(
+          result.posts
+            .filter((post) => post.authorUserId === target.userId)
+            .map((post) => post.postId),
+        );
+        this.deps.backlog.startFromLatestOnce(
+          target.id,
+          {
+            bottomCursor: result.bottomCursor,
+            ownRegularPostIds: result.regularPostIds.filter((postId) => ownPostIds.has(postId)),
+          },
+          result.completedAt,
+        );
       }
       return;
     }
