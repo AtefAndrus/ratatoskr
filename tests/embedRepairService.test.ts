@@ -331,6 +331,7 @@ describe("EmbedRepairService", () => {
   test("予定が無い間も、タイマーが扱える時間を超えて待たない", async () => {
     const h = harness([]);
     // これを超える時間を渡すと、タイマーは待たずに終わる
+    expect(h.clock.sleeps).toHaveLength(1);
     expect(Math.max(...h.clock.sleeps)).toBeLessThanOrEqual(2 ** 31 - 1);
     await h.stop();
   });

@@ -117,9 +117,11 @@ test("本物のタイマーでも、同期の処理でイベントループが�
       // 同期の重い処理の代わりにイベントループを止める
     }
     // 混んだ計算機では別の停止も記録されうるので、件数は見ない
-    while (!stallLines().some((line) => line.includes('"label":"blocking step"'))) {
-      await Bun.sleep(1);
-    }
+    const logged = (): boolean =>
+      stallLines().some((line) => line.includes('"label":"blocking step"'));
+    // 検知が壊れても、差し替えた時計を戻してから失敗するように、待つ回数に上限を置く
+    for (let waits = 0; !logged() && waits < 2_000; waits++) await Bun.sleep(1);
+    expect(logged()).toBe(true);
   } finally {
     controller.abort();
     interval.mockRestore();

@@ -42,7 +42,12 @@ function git(cwd: string, args: string[]): string {
     .trim();
 }
 
-describe("release-publish.sh の sync_local", () => {
+// これを知らない古い git では、sync_local は何も反映せずに警告を出すだけなので、守りを確認する対象が無い
+const supportsNoLazyFetch =
+  Bun.spawnSync(["git", "--no-lazy-fetch", "version"], { stdout: "ignore", stderr: "ignore" })
+    .exitCode === 0;
+
+describe.skipIf(!supportsNoLazyFetch)("release-publish.sh の sync_local", () => {
   test("origin を promisor remote にされても、欠けた追跡ブランチの祖先判定で remote のコマンドを実行しない", async () => {
     const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
     try {

@@ -133,10 +133,10 @@ describe("child process admin reader", () => {
       deadlineMs = ms;
       return 0;
     }) as unknown as typeof setTimeout);
+    let pending: ReturnType<typeof read> | undefined;
     try {
-      const pending = read({ op: "targets" });
+      pending = read({ op: "targets" });
       timer.mockRestore();
-      expect(deadlineMs).toBe(20_000);
       let pid = 0;
       while (pid === 0) {
         await Bun.sleep(1);
@@ -144,6 +144,7 @@ describe("child process admin reader", () => {
       }
       expire?.();
       expect((await pending).status).toBe(504);
+      expect(deadlineMs).toBe(20_000);
       expect(() => process.kill(pid, 0)).toThrow();
       const next = createChildProcessAdminReader({
         command: [process.execPath, "-e", 'console.log("200\\n{}")'],
@@ -151,6 +152,9 @@ describe("child process admin reader", () => {
       expect((await next({ op: "targets" })).status).toBe(200);
     } finally {
       timer.mockRestore();
+      // 途中で失敗しても、子プロセスを残して後続のテストを 503 にしない
+      expire?.();
+      await pending;
       rmSync(directory, { recursive: true, force: true });
     }
   });
