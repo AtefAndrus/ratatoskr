@@ -84,6 +84,31 @@ describe("コマンド応答の Markdown", () => {
     );
   });
 
+  test("一覧は、画像付きのみを送る投稿先にだけ、その旨を添える", () => {
+    const base = {
+      id: 0,
+      targetId: 1,
+      guildId: "g",
+      enabled: true,
+      createdBy: null,
+      createdAt: "",
+      userId: "10",
+      handle: "a",
+      displayName: "A",
+      kinds: ALL_KINDS,
+    };
+    const [message] = watchListMessage({
+      linkDomain: "x.com",
+      routes: [
+        { ...base, channelId: "1", mediaFilter: "photo" },
+        { ...base, channelId: "2", mediaFilter: "all" },
+      ],
+    });
+    expect(message).toEndWith(
+      ["- <#1>  送る種別: すべて  画像付きのみ", "- <#2>  送る種別: すべて"].join("\n"),
+    );
+  });
+
   test("同じユーザー名の監視対象は一覧でまとめず、ユーザー ID を添える", () => {
     const base = {
       id: 0,

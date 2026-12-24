@@ -50,6 +50,12 @@ describe("parseHandleInput", () => {
       "https://x.com/login",
       "https://x.com/signup",
       "https://x.com/messages/1-2",
+      "https://x.com/explore",
+      "https://x.com/search?q=a",
+      "https://x.com/notifications",
+      "https://x.com/settings/account",
+      "https://x.com/compose/post",
+      "https://x.com/intent/post",
     ]) {
       expect(() => parseHandleInput(url)).toThrow("URL からアカウント名を特定できません");
     }

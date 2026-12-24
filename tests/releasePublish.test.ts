@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,7 +20,7 @@ async function localGitOptions(): Promise<string[]> {
  * git のフックから動かすと GIT_DIR や GIT_INDEX_FILE が継承され、`-C` を無視して
  * 作業中のリポジトリに init、commit、config を書き込むので、GIT_* をすべて外す。
  */
-function git(cwd: string, args: string[]): number {
+function git(cwd: string, args: string[]): string {
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
   );
@@ -37,7 +37,9 @@ function git(cwd: string, args: string[]): number {
     },
     stdout: "pipe",
     stderr: "pipe",
-  }).exitCode;
+  })
+    .stdout.toString()
+    .trim();
 }
 
 describe("release-publish.sh の sync_local", () => {
@@ -65,6 +67,60 @@ describe("release-publish.sh の sync_local", () => {
 
       git(repo, [...(await localGitOptions()), ...isAncestor]);
       expect(existsSync(marker)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("hook と fsmonitor を仕掛けられても、ref と index の更新でコマンドを実行しない", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
+    try {
+      const repo = join(dir, "repo");
+      const hooks = join(dir, "hooks");
+      const markers = { hook: join(dir, "hook-ran"), fsmonitor: join(dir, "fsmonitor-ran") };
+      git(dir, ["init", "-q", repo]);
+      writeFileSync(join(repo, "file"), "1");
+      git(repo, ["add", "file"]);
+      git(repo, ["commit", "-q", "-m", "base"]);
+      mkdirSync(hooks);
+      for (const [path, marker] of [
+        [join(hooks, "reference-transaction"), markers.hook],
+        [join(dir, "fsmonitor"), markers.fsmonitor],
+      ] as const) {
+        writeFileSync(path, `#!/bin/sh\ntouch '${marker}'\n`);
+        chmodSync(path, 0o755);
+      }
+      git(repo, ["config", "core.hooksPath", hooks]);
+      git(repo, ["config", "core.fsmonitor", join(dir, "fsmonitor")]);
+      const update = (options: string[]): Record<string, boolean> => {
+        git(repo, [...options, "update-ref", "refs/heads/updated", "HEAD"]);
+        git(repo, [...options, "update-ref", "-d", "refs/heads/updated"]);
+        git(repo, [...options, "reset", "--quiet", "--", "file"]);
+        return { hook: existsSync(markers.hook), fsmonitor: existsSync(markers.fsmonitor) };
+      };
+
+      expect(update([])).toEqual({ hook: true, fsmonitor: true });
+      for (const marker of Object.values(markers)) rmSync(marker);
+
+      expect(update(await localGitOptions())).toEqual({ hook: false, fsmonitor: false });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("refs/replace でコミットを差し替えられても、元のコミットを読む", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
+    try {
+      const repo = join(dir, "repo");
+      git(dir, ["init", "-q", repo]);
+      git(repo, ["commit", "-q", "--allow-empty", "-m", "original"]);
+      const original = git(repo, ["rev-parse", "HEAD"]);
+      git(repo, ["commit", "-q", "--allow-empty", "-m", "replacement"]);
+      git(repo, ["replace", original, "HEAD"]);
+      const subject = ["log", "-1", "--format=%s", original];
+
+      expect(git(repo, subject)).toBe("replacement");
+      expect(git(repo, [...(await localGitOptions()), ...subject])).toBe("original");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

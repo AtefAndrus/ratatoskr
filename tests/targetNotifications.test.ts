@@ -56,6 +56,41 @@ describe("configureTargetNotifications", () => {
     expect(requests).toHaveLength(2);
     expect(requests.every((url) => url.includes("UserByScreenName"))).toBe(true);
   });
+
+  test("フォロー、投稿通知、リポストの通知のうち、無効なものに要る変更だけを送る", async () => {
+    for (const [disabled, changed] of [
+      [{ following: false }, "create.json"],
+      [{ notifications: false }, "update.json"],
+      [{ wantRetweets: false }, "update.json"],
+    ] as const) {
+      const states = [userResponse(true, disabled), userResponse(true)];
+      const changes: string[] = [];
+      const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        if (init?.method !== "POST") return jsonResponse(states.shift()!);
+        changes.push(new URL(String(input)).pathname.split("/").at(-1)!);
+        return jsonResponse({});
+      }) as typeof fetch;
+
+      await configureTargetNotifications(credentials, "example", () => {}, mockFetch);
+
+      expect(changes).toEqual([changed]);
+    }
+  });
+
+  test("変更した後もどれか 1 つが無効なら例外にする", async () => {
+    for (const disabled of [
+      { following: false },
+      { notifications: false },
+      { wantRetweets: false },
+    ]) {
+      const states = [userResponse(true), userResponse(true, disabled)];
+      const mockFetch = (async () => jsonResponse(states.shift()!)) as unknown as typeof fetch;
+
+      await expect(
+        configureTargetNotifications(credentials, "example", () => {}, mockFetch),
+      ).rejects.toThrow("Xの通知設定を確認できませんでした");
+    }
+  });
 });
 
 function jsonResponse(value: object): Response {

@@ -6,6 +6,7 @@ import { metrics } from "../src/utils/metrics";
 
 class FakeClock {
   time = 0;
+  readonly sleeps: number[] = [];
   private waits: Array<{
     at: number;
     resolve: () => void;
@@ -17,6 +18,7 @@ class FakeClock {
 
   sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
     new Promise<void>((resolve, reject) => {
+      this.sleeps.push(ms);
       if (signal?.aborted) {
         reject(new Error("aborted"));
         return;
@@ -324,5 +326,24 @@ describe("EmbedRepairService", () => {
     expect(metrics.snapshot().counters["embed_repair.final_fetch_failed"]).toBe(1);
     expect(metrics.snapshot().counters["embed_repair.skipped"]).toBeUndefined();
     await h.stop();
+  });
+
+  test("予定が無い間は、タイマーが扱える最も長い時間だけ待つ", async () => {
+    const h = harness([]);
+    // これを超える時間を渡すと、タイマーは待たずに終わる
+    expect(h.clock.sleeps).toEqual([2 ** 31 - 1]);
+    await h.stop();
+  });
+
+  test("実際の時計でも、待機中に停止を指示されたらすぐに終了する", async () => {
+    const service = new EmbedRepairService({
+      checkMessage: async () => empty,
+      setEmbedsSuppressed: async () => {},
+    });
+    const controller = new AbortController();
+    const run = service.run(controller.signal);
+    await settle();
+    controller.abort();
+    await run;
   });
 });

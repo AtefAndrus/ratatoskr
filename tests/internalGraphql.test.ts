@@ -346,11 +346,30 @@ describe("X 内部 GraphQL", () => {
     fail = true;
     expect((await provider.get()).operations.UserTweetsAndReplies.queryId).toBe("query-1");
     expect(calls).toBe(3);
+    // 失敗のたびに取り直すと、取得元が落ちている間はすべての要求が取得を待つ
+    expect((await provider.get()).operations.UserTweetsAndReplies.queryId).toBe("query-1");
+    expect(calls).toBe(3);
     expect(exchanges).toEqual([
       "x_internal_api_document",
       "x_transaction_pairs",
       "x_internal_api_document",
     ]);
+  });
+
+  test("設定の取得中に重なった要求は、1 回の取得を共有する", async () => {
+    const urls: string[] = [];
+    const { operations, pairs } = pairConfiguration();
+    const provider = new InternalGraphqlConfigurationProvider(() => undefined, 1_000, (async (
+      input: string | URL | Request,
+    ) => {
+      urls.push(String(input));
+      return Response.json(String(input).endsWith("API.json") ? { graphql: operations } : pairs);
+    }) as typeof fetch);
+
+    const [first, second] = await Promise.all([provider.get(), provider.get()]);
+
+    expect(second).toBe(first);
+    expect(urls).toHaveLength(2);
   });
 
   test("クライアントは設定供給関数から query ID と feature を使う", async () => {
@@ -371,7 +390,7 @@ describe("X 内部 GraphQL", () => {
       async () => ({
         operations: {
           UserTweetsAndReplies: { queryId: "query-2", features: { flag: false } },
-          TweetResultByRestId: { queryId: "lookup-2", features: {} },
+          TweetResultByRestId: { queryId: "lookup-2", features: { lookup: true } },
         },
         pairs: [{ verification: "AQID", animationKey: "k" }],
       }),
@@ -386,6 +405,13 @@ describe("X 内部 GraphQL", () => {
     expect(result.posts).toEqual([]);
     expect(requested!.pathname).toBe("/i/api/graphql/query-2/UserTweetsAndReplies");
     expect(JSON.parse(requested!.searchParams.get("variables")!)).toMatchObject({ userId: "42" });
+    expect(JSON.parse(requested!.searchParams.get("features")!)).toEqual({ flag: false });
+
+    await client.fetchTweetResult("77");
+
+    expect(requested!.pathname).toBe("/i/api/graphql/lookup-2/TweetResultByRestId");
+    expect(JSON.parse(requested!.searchParams.get("variables")!)).toMatchObject({ tweetId: "77" });
+    expect(JSON.parse(requested!.searchParams.get("features")!)).toEqual({ lookup: true });
   });
 
   test("404 を返された pair は、同じ設定を使う全クライアントで選ばず、設定が替わると戻る", async () => {

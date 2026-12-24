@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -70,5 +70,14 @@ describe("upsertEnvValue", () => {
       );
     }
     expect(readFileSync(file, "utf8")).toBe("VALUE=before\n");
+  });
+
+  test("既存のファイルを読めなければ、書き換えずに例外にする", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "ratatoskr-env-")), ".env.local");
+    // 読み取りの権限を外す方法では、root で動かすと読めてしまう
+    symlinkSync(file, file);
+
+    await expect(upsertEnvValue(file, "VALUE", "after")).rejects.toThrow("ELOOP");
+    expect(lstatSync(file).isSymbolicLink()).toBe(true);
   });
 });

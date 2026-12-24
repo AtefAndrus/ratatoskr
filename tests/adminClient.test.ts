@@ -52,18 +52,35 @@ describe("管理 API のクライアント", () => {
     expect(response.body).toContain("Signature mismatch");
   });
 
-  test("ドリフト窓を外れた時刻では検証側が 401 を返す", async () => {
-    const response = await requestAdmin(
-      {
-        baseUrl: "http://localhost:3000",
-        secret: SECRET,
-        path: "/admin/metrics",
-        now: () => Date.now() - 10 * 60_000,
-      },
-      verifyingFetch([]),
+  test("時刻のずれは、過去でも未来でも 5 分までは通り、超えると検証側が 401 を返す", async () => {
+    const statuses: number[] = [];
+    for (const offsetSeconds of [-301, -290, 290, 301]) {
+      const response = await requestAdmin(
+        {
+          baseUrl: "http://localhost:3000",
+          secret: SECRET,
+          path: "/admin/metrics",
+          now: () => Date.now() + offsetSeconds * 1_000,
+        },
+        verifyingFetch([]),
+      );
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toEqual([401, 200, 200, 401]);
+  });
+
+  test("別の宛先へ署名を渡さないよう、転送を追わない", async () => {
+    let redirect: RequestInit["redirect"];
+    await requestAdmin(
+      { baseUrl: "http://localhost:3000", secret: SECRET, path: "/admin/metrics" },
+      (async (_input: string | URL | Request, init?: RequestInit) => {
+        redirect = init?.redirect;
+        return new Response("{}");
+      }) as typeof fetch,
     );
 
-    expect(response.status).toBe(401);
+    expect(redirect).toBe("error");
   });
 
   test("宛先の末尾スラッシュとパスの先頭スラッシュが重なっても壊れない", async () => {
@@ -86,7 +103,7 @@ describe("管理 API の宛先の解決", () => {
   });
 
   test("http と https 以外の宛先は拒む", () => {
-    expect(() => resolveAdminUrl("file:///etc/passwd", "/admin/metrics")).toThrow();
+    expect(() => resolveAdminUrl("ftp://localhost", "/admin/metrics")).toThrow("http か https");
   });
 
   test("URL として読めない宛先は拒む", () => {
@@ -171,6 +188,19 @@ describe("CLI の admin サブコマンド", () => {
 
     // CLI 側だけ前後空白を落とすと、同じ値を渡してもサーバ側と署名が食い違う
     expect(seen).toEqual([" padded "]);
+  });
+
+  test("指定したクエリを要求に渡す", async () => {
+    const seen: unknown[] = [];
+    await runAdminCommand(
+      { path: "/admin/observations", query: "errors=1", env: { ADMIN_API_SECRET: "s" } },
+      async (request) => {
+        seen.push(request.query);
+        return ok;
+      },
+    );
+
+    expect(seen).toEqual(["errors=1"]);
   });
 
   test("宛先は ADMIN_BASE_URL、無ければ localhost", async () => {
