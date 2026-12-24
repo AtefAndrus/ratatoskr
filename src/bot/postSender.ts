@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   DiscordAPIError,
   MessageFlags,
@@ -26,15 +28,28 @@ export interface EmbedRepairClient {
   setEmbedsSuppressed(channelId: string, messageId: string, suppressed: boolean): Promise<void>;
 }
 
+/**
+ * 同じ `sendKey` で送り直したときに、Discord が数分の間は 2 つ目を作らず、先のメッセージを返すための値。
+ * 長さの上限が 25 文字なので、ハッシュにして切り詰める。
+ */
+function sendNonce(channelId: string, sendKey: string): string {
+  return createHash("sha256").update(`${channelId}\n${sendKey}`).digest("base64url").slice(0, 25);
+}
+
 export class DiscordChannelPostSender implements DiscordPostSender, EmbedRepairClient {
   constructor(private readonly client: Client) {}
 
-  async sendPostUrl(channelId: string, postUrl: string): Promise<SentPost> {
+  async sendPostUrl(channelId: string, postUrl: string, sendKey: string): Promise<SentPost> {
     const channel = await this.client.channels.fetch(channelId);
     if (channel === null || !channel.isSendable()) {
       throw new Error(`Discord チャンネルへ送信できません: ${channelId}`);
     }
-    const message = await channel.send({ content: postUrl, allowedMentions: { parse: [] } });
+    const message = await channel.send({
+      content: postUrl,
+      allowedMentions: { parse: [] },
+      nonce: sendNonce(channelId, sendKey),
+      enforceNonce: true,
+    });
     return { messageId: message.id, embedLinks: this.embedLinks(channel) };
   }
 

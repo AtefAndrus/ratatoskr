@@ -106,8 +106,8 @@ describe("停止中投稿の補完", () => {
       };
       const sender = createRecordingSender();
       const delivery = new DeliveryService(context.routes, context.deliveries, {
-        async sendPostUrl(channelId, postUrl) {
-          const sent = await sender.sendPostUrl(channelId, postUrl);
+        async sendPostUrl(channelId, postUrl, sendKey) {
+          const sent = await sender.sendPostUrl(channelId, postUrl, sendKey);
           if (postUrl.endsWith("/0")) controller.abort();
           return sent;
         },

@@ -257,6 +257,48 @@ describe("DeliveryService", () => {
     }
   });
 
+  test("送り直しだけを同じ送信として渡し、URL が同じリポストや別の投稿先への送信と区別する", async () => {
+    const context = createTestContext();
+    try {
+      const targets = ["1", "2"].map((userId) =>
+        addTarget(context, { userId, handle: `user${userId}` }),
+      );
+      for (const targetId of targets) {
+        context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      }
+      const sendKeys: string[] = [];
+      const service = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl(_channelId, _postUrl, sendKey) {
+          sendKeys.push(sendKey);
+          if (sendKeys.length === 1) throw new Error("timeout");
+          return { messageId: "m", embedLinks: null };
+        },
+      });
+      const deliver = async (targetId: number, postId: string): Promise<void> => {
+        await service.deliver({
+          targetId,
+          postId,
+          postUrl: "https://x.com/user1/status/10",
+          kinds: ["posts"],
+          mediaTypes: [],
+          source: "internal_graphql",
+          sourceRecordId: 1,
+        });
+      };
+
+      await deliver(targets[0]!, "10");
+      await deliver(targets[0]!, "10");
+      await deliver(targets[0]!, "11");
+      await deliver(targets[1]!, "10");
+
+      expect(sendKeys).toHaveLength(4);
+      expect(sendKeys[1]).toBe(sendKeys[0]);
+      expect(new Set(sendKeys).size).toBe(3);
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("再試行ループは DB の例外で止まらず、次の周回で失敗した行を送る", async () => {
     const context = createTestContext();
     try {
