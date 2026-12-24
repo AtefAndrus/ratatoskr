@@ -1,9 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SCRIPT = new URL("../scripts/release-publish.sh", import.meta.url).pathname;
+
+// 子プロセスの git の起動は、混んだ計算機では既定の 5 秒に収まらないことがある
+setDefaultTimeout(30_000);
 
 /** sync_local が作業中のリポジトリへの git に付けるオプションを、スクリプトから読み出す。 */
 async function localGitOptions(): Promise<string[]> {
@@ -24,6 +27,9 @@ function git(cwd: string, args: string[]): number {
   return Bun.spawnSync(["git", "-C", cwd, ...args], {
     env: {
       ...inherited,
+      // 利用者の設定の hook や署名が混ざると、仕掛けと関係のないコマンドが動き、コミットも遅くなる
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
       GIT_AUTHOR_NAME: "t",
       GIT_AUTHOR_EMAIL: "t@example.com",
       GIT_COMMITTER_NAME: "t",

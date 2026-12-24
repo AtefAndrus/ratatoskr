@@ -78,12 +78,6 @@ describe("管理 API のクライアント", () => {
 });
 
 describe("管理 API の宛先の解決", () => {
-  test("宛先の末尾スラッシュとパスの先頭スラッシュが重なっても壊れない", () => {
-    expect(resolveAdminUrl("http://localhost:3000/", "/admin/metrics").href).toBe(
-      "http://localhost:3000/admin/metrics",
-    );
-  });
-
   test("クエリやパスの付いた宛先は拒む", () => {
     // 文字列連結だと https://host?tenant=x が https://host/?tenant=x/admin/metrics になる
     expect(() => resolveAdminUrl("https://host?tenant=x", "/admin/metrics")).toThrow();

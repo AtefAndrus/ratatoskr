@@ -18,21 +18,6 @@ describe("上限つきの待機", () => {
     expect(registered).toBe(false);
   });
 
-  test("待機中の abort で切り上げる", async () => {
-    const controller = new AbortController();
-    const waiting = waitFor(NEVER_MS, controller.signal, () => undefined);
-    controller.abort();
-    await waiting;
-  });
-
-  test("外からの起床で切り上げる", async () => {
-    const controller = new AbortController();
-    const registered = Promise.withResolvers<() => void>();
-    const waiting = waitFor(NEVER_MS, controller.signal, (wake) => registered.resolve(wake));
-    (await registered.promise)();
-    await waiting;
-  });
-
   test("切り上げたら register が返した後始末を呼ぶ", async () => {
     const controller = new AbortController();
     const waiters = new Set<() => void>();

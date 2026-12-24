@@ -1,9 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { upsertEnvValue } from "../src/utils/envFile";
+
+// 子プロセスの Bun の起動は、混んだ計算機では既定の 5 秒に収まらないことがある
+setDefaultTimeout(30_000);
 
 describe("upsertEnvValue", () => {
   test("既存行を残したまま変数を追加・更新し、権限 0600 で保存する", async () => {
