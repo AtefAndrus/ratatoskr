@@ -88,15 +88,19 @@ describe("監視対象の受信アカウントへの振り分け", () => {
 
   test("担当ゼロの受信が選ぶ 1 件は、同じ対象に集まらない", () => {
     const few = [{ id: 1 }, { id: 2 }, { id: 3 }];
-    const receiverIds = Array.from({ length: 10 }, (_, index) => index + 1);
-    const loads = few.map(
-      ({ id }) =>
-        receiverIds.filter((receiverId) =>
-          assignTargets(few, receiverId, receiverIds).some((target) => target.id === id),
-        ).length,
+    const receiverIds = Array.from({ length: 30 }, (_, index) => index + 1);
+    // 担当は対象ごとに決まるので、対象を増やしても few のどれも担当しない受信が、few だけのときに担当ゼロになる。
+    const idle = receiverIds.filter(
+      (receiverId) =>
+        !assignTargets(targets, receiverId, receiverIds).some(({ id }) =>
+          few.some((target) => target.id === id),
+        ),
     );
-    // 担当ゼロの受信は 4 台以上いるので、1 件に集まるとその対象の取得は冗長度と合わせて 6 台以上になる。
-    expect(Math.max(...loads)).toBeLessThan(6);
+    const picked = idle.flatMap((receiverId) =>
+      assignTargets(few, receiverId, receiverIds).map(({ id }) => id),
+    );
+    expect(picked).toHaveLength(idle.length);
+    expect(new Set(picked).size).toBeGreaterThan(1);
   });
 
   test("担当ゼロの受信が選ぶ 1 件は、同じ引数なら変わらない", () => {

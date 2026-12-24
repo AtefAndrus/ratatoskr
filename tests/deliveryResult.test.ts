@@ -239,9 +239,9 @@ describe("同じ DB を開いた別のプロセス", () => {
       const sender = createRecordingSender();
       const gate = Promise.withResolvers<void>();
       const waiting = new DeliveryService(context.routes, context.deliveries, {
-        async sendPostUrl(channelId, postUrl) {
+        async sendPostUrl(channelId, postUrl, sendKey) {
           await gate.promise;
-          return await sender.sendPostUrl(channelId, postUrl);
+          return await sender.sendPostUrl(channelId, postUrl, sendKey);
         },
       });
       const drained = waiting.drain();

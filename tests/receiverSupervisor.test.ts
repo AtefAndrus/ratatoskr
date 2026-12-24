@@ -5,7 +5,7 @@ import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
 import * as clientTransactionId from "../src/x/clientTransactionId";
 import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
 import { addReceiver, addTarget, createTestContext, type TestContext } from "./helpers/database";
-import { advanceTimers, flushPromises } from "./helpers/timers";
+import { advanceTimers } from "./helpers/timers";
 import { userResponse } from "./helpers/xUser";
 
 const SUMMARY = '{"receiver":"receiver-a","handle":"example"}';
@@ -186,8 +186,16 @@ interface Supervised {
   polls: Array<{ csrfToken: string; handle: string }>;
   /** 取得の応答の状態コードを、その csrfToken の分だけ変える。最初の取得は 200 で済んでいる。 */
   respondWith: (status: number, csrfToken?: string) => void;
-  /** その csrfToken での取得の回数がこの数になるまで時刻を進める。 */
+  /** 次からの取得に応答を返さずに止める。戻り値を呼ぶと、止めた応答を返す。 */
+  holdResponses: () => () => void;
+  /** その csrfToken での取得の回数がこの数になるまで時刻を進める。最後の取得は、応答の処理が済んだとは限らない。 */
   advanceToPoll: (count: number, csrfToken?: string) => Promise<void>;
+}
+
+/** 条件が成り立つまで時刻を進める。 */
+async function advanceUntil(condition: () => boolean): Promise<void> {
+  for (let second = 0; !condition() && second < 3_600; second += 1) await advanceTimers(1_000);
+  expect(condition()).toBe(true);
 }
 
 /** 購読を登録済みで、すべての監視対象を設定済みの受信アカウントを足す。 */
@@ -224,6 +232,7 @@ async function supervise(
   const polls: Supervised["polls"] = [];
   const statuses = new Map<string, number>();
   const unexpected: string[] = [];
+  const gates: Array<PromiseWithResolvers<void>> = [];
   const spies = [
     spyOn(autopush, "listenAutopush").mockImplementation(async (session, _onMessage, signal) => {
       listening.push(session.uaid);
@@ -262,7 +271,9 @@ async function supervise(
         throw new Error("予定に無い要求");
       }
       polls.push({ csrfToken, handle });
-      return Response.json(EMPTY_TIMELINE, { status: statuses.get(csrfToken) ?? 200 });
+      const status = statuses.get(csrfToken) ?? 200;
+      await gates.at(-1)?.promise;
+      return Response.json(EMPTY_TIMELINE, { status });
     }) as typeof fetch),
   ];
   const supervisor = new ReceiverSupervisor({
@@ -275,7 +286,7 @@ async function supervise(
   const controller = new AbortController();
   const running = supervisor.run(controller.signal);
   try {
-    await flushPromises();
+    await advanceUntil(() => polls.length > 0);
     await run({
       context,
       supervisor,
@@ -284,17 +295,21 @@ async function supervise(
       respondWith: (status, csrfToken = "csrf") => {
         statuses.set(csrfToken, status);
       },
+      holdResponses: () => {
+        const gate = Promise.withResolvers<void>();
+        gates.push(gate);
+        return gate.resolve;
+      },
       advanceToPoll: async (count, csrfToken = "csrf") => {
         const polled = () => polls.filter((poll) => poll.csrfToken === csrfToken).length;
-        for (let second = 0; polled() < count && second < 3_600; second += 1) {
-          await advanceTimers(1_000);
-        }
+        await advanceUntil(() => polled() >= count);
         expect(polled()).toBe(count);
       },
     });
     expect(unexpected).toEqual([]);
   } finally {
     controller.abort();
+    for (const gate of gates) gate.resolve();
     await running;
     for (const spy of spies) spy.mockRestore();
     context.db.close();
@@ -307,24 +322,36 @@ describe("受信アカウントの変更の反映", () => {
   });
 
   test("認証情報を更新したら、受信のループを新しい認証情報の 1 本に入れ替える", async () => {
-    await supervise(async ({ context, supervisor, listening, polls }) => {
-      await advanceTimers(SYNC_INTERVAL_MS);
-      expect(listening).toEqual(["uaid"]);
-      expect(new Set(polls.map(({ csrfToken }) => csrfToken))).toEqual(new Set(["csrf"]));
+    await supervise(
+      async ({ context, supervisor, listening, polls, advanceToPoll, holdResponses }) => {
+        const polledWithNext = () => polls.some(({ csrfToken }) => csrfToken === "next");
+        await advanceTimers(SYNC_INTERVAL_MS + 1_000);
+        expect(listening).toEqual(["uaid"]);
+        expect(new Set(polls.map(({ csrfToken }) => csrfToken))).toEqual(new Set(["csrf"]));
 
-      context.receivers.updateCredentials("receiver-a", { authToken: "auth", csrfToken: "next" });
-      await advanceTimers(SYNC_INTERVAL_MS);
+        const release = holdResponses();
+        await advanceToPoll(polls.length + 1);
+        context.receivers.updateCredentials("receiver-a", { authToken: "auth", csrfToken: "next" });
+        await advanceUntil(() => listening.length === 0 || polledWithNext());
+        await advanceTimers(SYNC_INTERVAL_MS + 1_000);
+        expect(polledWithNext()).toBe(false);
 
-      expect(listening).toEqual(["uaid"]);
-      expect(supervisor.statuses()).toHaveLength(1);
-      expect(polls.at(-1)?.csrfToken).toBe("next");
-    });
+        // 次の周期まではまだ間があるので、周期を待つと間に合わない。
+        const releasedAtMs = Date.now();
+        release();
+        await advanceToPoll(1, "next");
+        expect(Date.now() - releasedAtMs).toBeLessThan(SYNC_INTERVAL_MS / 2);
+        expect(listening).toEqual(["uaid"]);
+        expect(supervisor.statuses()).toHaveLength(1);
+      },
+    );
   });
 
   test("受信アカウントを無効にしたら、受信のループを止める", async () => {
     await supervise(async ({ context, supervisor, listening }) => {
       context.receivers.setEnabled("receiver-a", false);
-      await advanceTimers(SYNC_INTERVAL_MS);
+      await advanceUntil(() => listening.length === 0);
+      await advanceTimers(SYNC_INTERVAL_MS + 1_000);
 
       expect(listening).toEqual([]);
       expect(supervisor.statuses()).toEqual([]);
@@ -389,17 +416,17 @@ describe("受信アカウントの認証切れの通知", () => {
   test("取得が 3 回続けて拒否されたら 1 回だけ知らせ、取得できたら回復を知らせる", async () => {
     const alerts: string[] = [];
     await supervise(
-      async ({ respondWith, advanceToPoll }) => {
+      async ({ polls, respondWith, advanceToPoll }) => {
         respondWith(401);
-        await advanceToPoll(3);
-        expect(alerts).toEqual([]);
-        await advanceToPoll(4);
+        await advanceUntil(() => alerts.length > 0);
+        expect(polls).toHaveLength(4);
         expect(alerts).toEqual([expect.stringContaining("認証が切れている")]);
-        await advanceToPoll(5);
+        await advanceToPoll(6);
         expect(alerts).toHaveLength(1);
 
         respondWith(200);
-        await advanceToPoll(6);
+        await advanceUntil(() => alerts.length > 1);
+        expect(polls).toHaveLength(7);
         expect(alerts.slice(1)).toEqual([expect.stringContaining("回復した")]);
       },
       async (message) => {
@@ -412,21 +439,22 @@ describe("受信アカウントの認証切れの通知", () => {
     const attempts: Array<{ message: string; atMs: number }> = [];
     const accepted = Promise.withResolvers<void>();
     await supervise(
-      async ({ respondWith, advanceToPoll, polls }) => {
+      async ({ polls, respondWith, advanceToPoll }) => {
         respondWith(401);
-        await advanceToPoll(4);
-        expect(attempts).toHaveLength(1);
-        while (attempts.length < 2 && polls.length < 20) {
-          await advanceToPoll(polls.length + 1);
-        }
+        await advanceUntil(() => attempts.length > 0);
+        expect(polls).toHaveLength(4);
+        await advanceUntil(() => attempts.length > 1);
         expect(attempts[1]?.message).toContain("認証が切れている");
         expect(attempts[1]!.atMs - attempts[0]!.atMs).toBeGreaterThanOrEqual(5 * 60_000);
 
         respondWith(200);
-        await advanceToPoll(polls.length + 1);
+        // 2 回目の取得が始まれば、1 回目の応答の処理は済んでいる。
+        await advanceToPoll(polls.length + 2);
         expect(attempts).toHaveLength(2);
+        const polled = polls.length;
         accepted.resolve();
-        await flushPromises();
+        await advanceUntil(() => attempts.length > 2);
+        expect(polls).toHaveLength(polled);
         expect(attempts.slice(2).map(({ message }) => message)).toEqual([
           expect.stringContaining("回復した"),
         ]);
@@ -442,18 +470,19 @@ describe("受信アカウントの認証切れの通知", () => {
   test("受信アカウントを削除して同じ名前で登録し直したら、前の連続失敗を引き継がない", async () => {
     const alerts: string[] = [];
     await supervise(
-      async ({ context, respondWith, advanceToPoll }) => {
+      async ({ context, polls, respondWith, advanceToPoll }) => {
         respondWith(401);
         await advanceToPoll(3);
         // 入れ替わるまでに 3 回目の拒否があると、前の受信アカウントの通知が出る。
         respondWith(500);
+        // 次の取得が始まれば、2 回目の拒否の処理は済んでいる。
+        await advanceToPoll(4);
         respondWith(401, "next");
         context.receivers.remove("receiver-a");
         addReadyReceiver(context, "receiver-a", "next");
 
-        await advanceToPoll(2, "next");
-        expect(alerts).toEqual([]);
-        await advanceToPoll(3, "next");
+        await advanceUntil(() => alerts.length > 0);
+        expect(polls.filter(({ csrfToken }) => csrfToken === "next")).toHaveLength(3);
         expect(alerts).toEqual([expect.stringContaining("認証が切れている")]);
       },
       async (message) => {
