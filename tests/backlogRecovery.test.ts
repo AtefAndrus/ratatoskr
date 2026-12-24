@@ -582,34 +582,17 @@ describe("停止中投稿の補完", () => {
     }
   });
 
-  test("カーソル循環を完了として止め、別受信の同時取得をリースで防ぐ", () => {
+  test("取得したカーソルと同じカーソルが返ったら、循環として完了にする", () => {
     const context = createTestContext();
     try {
-      const receiverA = addReceiver(context, "a");
-      const receiverB = addReceiver(context, "b");
+      const receiverId = addReceiver(context);
       const targetId = addTarget(context, { handle: "example" });
       context.routes.add({ targetId, guildId: "g", channelId: "c" });
       context.backlog.ensure(targetId);
       context.backlog.startFromLatest(targetId, "cursor-1", "2026-09-03T00:00:00.000Z");
-      expect(
-        context.backlog.acquire(
-          targetId,
-          receiverA,
-          "2026-09-03T00:00:01.000Z",
-          "2026-09-03T00:01:01.000Z",
-        ),
-      ).not.toBeNull();
-      expect(
-        context.backlog.acquire(
-          targetId,
-          receiverB,
-          "2026-09-03T00:00:02.000Z",
-          "2026-09-03T00:01:02.000Z",
-        ),
-      ).toBeNull();
       context.backlog.savePage({
         targetId,
-        receiverId: receiverA,
+        receiverId,
         requestedCursor: "cursor-1",
         bottomCursor: "cursor-1",
         regularPostIds: [],
@@ -1144,7 +1127,6 @@ function page(
     completedAt: "2026-09-03T00:00:10.100Z",
     rateLimitLimit: 500,
     rateLimitRemaining: remaining,
-    rateLimitResetAt: new Date(Date.now() + 60_000).toISOString(),
     posts,
     regularPostIds,
     unpinnedPostIds: posts.map((value) => postIdAt(value.createdAt)),

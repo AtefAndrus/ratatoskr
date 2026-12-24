@@ -86,13 +86,17 @@ describe("監視対象の受信アカウントへの振り分け", () => {
     expect(total).toBeLessThan(few.length * receiverIds.length);
   });
 
-  test("担当ゼロの受信が選ぶ 1 件は受信ごとに決まっていて変わらない", () => {
-    const few = [{ id: 10 }, { id: 20 }, { id: 30 }];
-    const receiverIds = Array.from({ length: 8 }, (_, index) => index + 1);
-    for (const receiverId of receiverIds) {
-      const first = assignTargets(few, receiverId, receiverIds);
-      expect(assignTargets(few, receiverId, receiverIds)).toEqual(first);
-    }
+  test("担当ゼロの受信が選ぶ 1 件は、同じ対象に集まらない", () => {
+    const few = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    const receiverIds = Array.from({ length: 10 }, (_, index) => index + 1);
+    const loads = few.map(
+      ({ id }) =>
+        receiverIds.filter((receiverId) =>
+          assignTargets(few, receiverId, receiverIds).some((target) => target.id === id),
+        ).length,
+    );
+    // 担当ゼロの受信は 4 台以上いるので、1 件に集まるとその対象の取得は冗長度と合わせて 6 台以上になる。
+    expect(Math.max(...loads)).toBeLessThan(6);
   });
 
   test("一覧が空、または自分が載っていないときは全対象を持つ", () => {
@@ -101,7 +105,8 @@ describe("監視対象の受信アカウントへの振り分け", () => {
   });
 
   test("対象が無ければ空を返す", () => {
-    expect(assignTargets([], 1, [1, 2, 3])).toEqual([]);
+    // Bun の toEqual は [undefined] と [] を区別しない。
+    expect(assignTargets([], 1, [1, 2, 3])).toHaveLength(0);
   });
 });
 
