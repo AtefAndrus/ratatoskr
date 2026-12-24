@@ -24,7 +24,8 @@ const SENDING_HEARTBEAT_MS = 30_000;
 const SENDING_STALE_MS = 2 * 60_000;
 
 export interface DiscordPostSender {
-  sendPostUrl(channelId: string, postUrl: string): Promise<SentPost>;
+  /** `sendKey` が同じ送信は、送り直しとみなして、二重に届かないようにする。 */
+  sendPostUrl(channelId: string, postUrl: string, sendKey: string): Promise<SentPost>;
 }
 
 export interface SentPost {
@@ -265,6 +266,9 @@ export class DeliveryService {
       const sent = await this.sender.sendPostUrl(
         queued.channelId,
         rewritePostUrl(queued.postUrl, linkDomain),
+        // URL で区別しないのは、自分の投稿のリポストが元の投稿と同じ URL になるためである。
+        // キューの行の番号を使わないのは、投稿先を消した後に番号が使い回されうるためである。
+        `${queued.routeId}:${queued.postId}`,
       );
       const sentAtMs = Date.now();
       if (isFxEmbedDomain(linkDomain)) this.scheduleEmbedRepair(queued.channelId, sent, sentAtMs);

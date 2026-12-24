@@ -50,9 +50,9 @@ describe("送信の結果の保存", () => {
       const recording = createRecordingSender();
       let fails = 1;
       const service = new DeliveryService(context.routes, context.deliveries, {
-        async sendPostUrl(channelId, postUrl) {
+        async sendPostUrl(channelId, postUrl, sendKey) {
           if (fails-- > 0) throw new Error("Discord down");
-          return await recording.sendPostUrl(channelId, postUrl);
+          return await recording.sendPostUrl(channelId, postUrl, sendKey);
         },
       });
 

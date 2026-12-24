@@ -105,6 +105,27 @@ describe("DiscordChannelPostSender", () => {
     ]);
   });
 
+  test("同じ送信の送り直しだけ、Discord が二重に作らないための値を同じにする", async () => {
+    const sent: Array<{ nonce: string; enforceNonce: boolean }> = [];
+    const postSender = sender({
+      isSendable: () => true,
+      async send(options: { nonce: string; enforceNonce: boolean }) {
+        sent.push(options);
+        return { id: "m" };
+      },
+    });
+    await postSender.sendPostUrl("c", "https://x.com/a/status/1", "1:1");
+    await postSender.sendPostUrl("c", "https://fixupx.com/a/status/1", "1:1");
+    await postSender.sendPostUrl("c", "https://x.com/a/status/1", "1:2");
+    await postSender.sendPostUrl("d", "https://x.com/a/status/1", "1:1");
+
+    const nonces = sent.map((options) => options.nonce);
+    expect(nonces[1]).toBe(nonces[0]);
+    expect(new Set(nonces).size).toBe(3);
+    expect(nonces.every((nonce) => nonce.length <= 25)).toBe(true);
+    expect(sent.every((options) => options.enforceNonce)).toBe(true);
+  });
+
   test("送信先の Embed Links 権限を返す", async () => {
     const sent: unknown[] = [];
     const channel = {
@@ -115,15 +136,15 @@ describe("DiscordChannelPostSender", () => {
         return { id: "m" };
       },
     };
-    expect(await sender(channel).sendPostUrl("c", "https://fixupx.com/a/status/1")).toEqual({
+    expect(await sender(channel).sendPostUrl("c", "https://fixupx.com/a/status/1", "1:1")).toEqual({
       messageId: "m",
       embedLinks: true,
     });
-    expect(sent).toEqual([
+    expect(sent).toMatchObject([
       { content: "https://fixupx.com/a/status/1", allowedMentions: { parse: [] } },
     ]);
     expect(
-      await sender({ ...channel, permissionsFor: () => null }).sendPostUrl("c", "url"),
+      await sender({ ...channel, permissionsFor: () => null }).sendPostUrl("c", "url", "1:1"),
     ).toEqual({
       messageId: "m",
       embedLinks: null,
@@ -134,15 +155,15 @@ describe("DiscordChannelPostSender", () => {
         throw new Error("cache miss");
       },
     };
-    expect(await sender(throwing).sendPostUrl("c", "url")).toEqual({
+    expect(await sender(throwing).sendPostUrl("c", "url", "1:1")).toEqual({
       messageId: "m",
       embedLinks: null,
     });
-    expect(await sender({ ...channel, permissionsFor: undefined }).sendPostUrl("c", "url")).toEqual(
-      {
-        messageId: "m",
-        embedLinks: null,
-      },
-    );
+    expect(
+      await sender({ ...channel, permissionsFor: undefined }).sendPostUrl("c", "url", "1:1"),
+    ).toEqual({
+      messageId: "m",
+      embedLinks: null,
+    });
   });
 });
