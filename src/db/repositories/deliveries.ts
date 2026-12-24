@@ -92,6 +92,10 @@ export interface DeliveryAttemptView {
   error: string | null;
 }
 
+/**
+ * 行を読んでから書くトランザクションは `immediate()` で始める。読んだ後に別の接続が書いたか書いている途中だと、
+ * 書き込みに移るときに `busy_timeout` を待たずに失敗するためである。
+ */
 export class DeliveryRepository {
   constructor(private readonly db: Database) {}
 
@@ -99,11 +103,13 @@ export class DeliveryRepository {
     inputs: readonly NewQueuedDelivery[],
     afterEnqueue: (queueIds: ReadonlyArray<number | null>) => void,
   ): Array<number | null> {
-    return this.db.transaction(() => {
-      const queueIds = inputs.map((input) => this.enqueueWithinTransaction(input));
-      afterEnqueue(queueIds);
-      return queueIds;
-    })();
+    return this.db
+      .transaction(() => {
+        const queueIds = inputs.map((input) => this.enqueueWithinTransaction(input));
+        afterEnqueue(queueIds);
+        return queueIds;
+      })
+      .immediate();
   }
 
   private enqueueWithinTransaction(input: NewQueuedDelivery): number | null {
@@ -186,10 +192,11 @@ export class DeliveryRepository {
   }
 
   claimQueued(id: number, attemptedAt: string): QueuedDelivery | null {
-    return this.db.transaction(() => {
-      const row = this.db
-        .query(
-          `SELECT queue.id, queue.target_id AS targetId, queue.route_id AS routeId,
+    return this.db
+      .transaction(() => {
+        const row = this.db
+          .query(
+            `SELECT queue.id, queue.target_id AS targetId, queue.route_id AS routeId,
                   routes.guild_id AS guildId, routes.channel_id AS channelId,
                   queue.post_id AS postId, queue.post_url AS postUrl,
                   queue.kinds_json AS kindsJson, queue.post_created_at AS postCreatedAt,
@@ -199,22 +206,23 @@ export class DeliveryRepository {
            FROM delivery_queue AS queue
            JOIN routes ON routes.id = queue.route_id
            WHERE queue.id = $id AND queue.state IN ('pending', 'failed') AND routes.enabled = 1`,
-        )
-        .get({ id }) as Omit<QueuedDelivery, "attemptedAt"> | null;
-      if (row === null) return null;
-      const changed = this.db
-        .query(
-          `UPDATE delivery_queue
+          )
+          .get({ id }) as Omit<QueuedDelivery, "attemptedAt"> | null;
+        if (row === null) return null;
+        const changed = this.db
+          .query(
+            `UPDATE delivery_queue
            SET state = 'sending', attempt_count = attempt_count + 1,
                sending_started_at = $attemptedAt, last_attempted_at = $attemptedAt,
                last_error = NULL, updated_at = $attemptedAt
            WHERE id = $id AND state IN ('pending', 'failed')`,
-        )
-        .run({ id: row.id, attemptedAt }).changes;
-      return changed === 1
-        ? { ...row, state: "sending" as const, attemptCount: row.attemptCount + 1, attemptedAt }
-        : null;
-    })();
+          )
+          .run({ id: row.id, attemptedAt }).changes;
+        return changed === 1
+          ? { ...row, state: "sending" as const, attemptCount: row.attemptCount + 1, attemptedAt }
+          : null;
+      })
+      .immediate();
   }
 
   queueState(routeId: number, postId: string): DeliveryQueueState | null {

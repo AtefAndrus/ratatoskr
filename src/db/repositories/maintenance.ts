@@ -88,6 +88,7 @@ export const EXPIRING_AUDIT_TABLES: readonly (TimedTable & {
  * 生応答本文は先に落として容量を抑え、行そのものは長めに残して観測メタデータと投稿一覧を調査に使えるようにする。
  * 1 回の呼び出しは小さなトランザクションに留める。bun:sqlite は同期で動くため、
  * 全行を 1 トランザクションで処理すると、その間 HTTP や AutoPush を含むプロセス全体が止まる。
+ * 行を読んでから書くので、`DeliveryRepository` と同じ理由で `immediate()` で始める。
  */
 export class MaintenanceRepository {
   constructor(private readonly db: Database) {}
@@ -106,27 +107,29 @@ export class MaintenanceRepository {
     after: RetentionCursor | null,
     limit: number,
   ): { cleared: number; scanned: number; last: RetentionCursor | null } {
-    return this.db.transaction(() => {
-      const rows = this.scanExpiredBatch(spec, before, after, limit);
-      if (rows.length === 0) return { cleared: 0, scanned: 0, last: null };
-      const ids = JSON.stringify(rows.map((row) => row.id));
-      let cleared = this.db
-        .query(
-          `UPDATE ${spec.table} SET ${spec.clear}
-           WHERE id IN (SELECT value FROM json_each($ids)) AND ${spec.pending}`,
-        )
-        .run({ ids }).changes;
-      if (spec.table === "internal_graphql_observations") {
-        cleared += this.db
+    return this.db
+      .transaction(() => {
+        const rows = this.scanExpiredBatch(spec, before, after, limit);
+        if (rows.length === 0) return { cleared: 0, scanned: 0, last: null };
+        const ids = JSON.stringify(rows.map((row) => row.id));
+        let cleared = this.db
           .query(
-            `UPDATE internal_graphql_observation_posts SET raw_result_json = NULL
-             WHERE observation_id IN (SELECT value FROM json_each($ids))
-               AND raw_result_json IS NOT NULL`,
+            `UPDATE ${spec.table} SET ${spec.clear}
+           WHERE id IN (SELECT value FROM json_each($ids)) AND ${spec.pending}`,
           )
           .run({ ids }).changes;
-      }
-      return { cleared, scanned: rows.length, last: rows.at(-1) ?? null };
-    })();
+        if (spec.table === "internal_graphql_observations") {
+          cleared += this.db
+            .query(
+              `UPDATE internal_graphql_observation_posts SET raw_result_json = NULL
+             WHERE observation_id IN (SELECT value FROM json_each($ids))
+               AND raw_result_json IS NOT NULL`,
+            )
+            .run({ ids }).changes;
+        }
+        return { cleared, scanned: rows.length, last: rows.at(-1) ?? null };
+      })
+      .immediate();
   }
 
   deleteSuccessfulObservationsBatch(
@@ -134,19 +137,21 @@ export class MaintenanceRepository {
     after: RetentionCursor | null,
     limit: number,
   ): { deleted: number; scanned: number; last: RetentionCursor | null } {
-    return this.db.transaction(() => {
-      // 残す失敗行も位置を進める対象にして、各バッチが同じ失敗行を読み直すのを避ける。
-      const rows = this.scanExpiredBatch(OBSERVATIONS, before, after, limit);
-      if (rows.length === 0) return { deleted: 0, scanned: 0, last: null };
-      const deleted = this.db
-        .query(
-          `DELETE FROM internal_graphql_observations
+    return this.db
+      .transaction(() => {
+        // 残す失敗行も位置を進める対象にして、各バッチが同じ失敗行を読み直すのを避ける。
+        const rows = this.scanExpiredBatch(OBSERVATIONS, before, after, limit);
+        if (rows.length === 0) return { deleted: 0, scanned: 0, last: null };
+        const deleted = this.db
+          .query(
+            `DELETE FROM internal_graphql_observations
            WHERE id IN (SELECT value FROM json_each($ids)) AND NOT (${OBSERVATION_ERROR_PREDICATE})
            RETURNING id`,
-        )
-        .all({ ids: JSON.stringify(rows.map((row) => row.id)) }).length;
-      return { deleted, scanned: rows.length, last: rows.at(-1) ?? null };
-    })();
+          )
+          .all({ ids: JSON.stringify(rows.map((row) => row.id)) }).length;
+        return { deleted, scanned: rows.length, last: rows.at(-1) ?? null };
+      })
+      .immediate();
   }
 
   private scanExpiredBatch(
