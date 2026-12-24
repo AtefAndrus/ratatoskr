@@ -14,6 +14,7 @@ bun run check        # format:check, lint, typecheck, test, lint:md をまとめ
 bun run format       # oxfmt (Markdown は対象外。markdownlint-cli2 が format:md で整形する)
 bun run lint:fix     # oxlint --type-aware --fix
 bun test             # bun:test
+bun run model:check  # formal/ の TLA+ モデルの検査と、コードとの照合 (Java 11 以降が要る。check には含まれない)
 ```
 
 - 起動には `DISCORD_TOKEN` と `DISCORD_APPLICATION_ID` が要る。受信用 X アカウントは `bun run cli receiver:add <label>` で SQLite に入れる。
@@ -59,6 +60,7 @@ bun test             # bun:test
 
 - DB は `openDatabase(":memory:")`、HTTP は `fetchImplementation` 引数、Discord 送信は `DiscordPostSender` の偽実装で差し替える。DB、内部 GraphQL の取得結果、X のユーザー照会の応答、Web Push の鍵と暗号文の共通の組み立てが `tests/helpers/` にある。
 - 実ネットワークに出るテストは書かない。
+- 送信キューの状態の変え方 (`deliveryService.ts` と `deliveries.ts`) を変えるときは、`formal/Delivery.tla` も同じ変更に合わせて `bun run model:check` を通す。モデルの遷移を実際のコードで再生するので、行の状態の変わり方が食い違うと CI の `model-check` が落ちる。モデルが示す条件と、合わせ方は [docs/verification.md](docs/verification.md) にある。
 
 ## Git
 

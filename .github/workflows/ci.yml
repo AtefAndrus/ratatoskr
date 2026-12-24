@@ -77,11 +77,25 @@ jobs:
           persist-credentials: false
       - run: docker build -t ratatoskr:ci .
 
+  # Java は ubuntu-latest に入っているものを使う。
+  model-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.10"
+          install_args: bun
+      - run: bun install --frozen-lockfile
+      - run: bun run model:check
+
   # ブランチ保護は単一の必須チェック名 "ci" を要求する。ジョブを増減しても保護設定を触らずに済むよう、
   # ここで全ジョブの結果を 1 つに束ねる。
   ci:
     runs-on: ubuntu-latest
-    needs: [quality, actions-security, docker-build]
+    needs: [quality, model-check, actions-security, docker-build]
     if: always()
     steps:
       - name: verify all jobs succeeded

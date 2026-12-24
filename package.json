@@ -17,6 +17,7 @@
     "format": "oxfmt --disable-nested-config",
     "format:check": "oxfmt --check --disable-nested-config",
     "format:md": "markdownlint-cli2 --fix \"docs/**/*.md\" \"*.md\"",
+    "model:check": "bash scripts/model-check.sh",
     "check": "bun run format:check && bun run lint && bun run typecheck && bun test && bun run lint:md",
     "changelog": "mise exec -- git-cliff --output CHANGELOG.md",
     "release:prepare": "bash scripts/release-prepare.sh",
