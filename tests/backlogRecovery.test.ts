@@ -23,11 +23,11 @@ describe("停止中投稿の補完", () => {
   test("収集ループは履歴の末尾の形とnotBeforeより古いページを補完の完了として保存する", async () => {
     const cases = [
       {
-        cursorPage: page([], "end-2", [], 498),
+        cursorPage: page([], "end-2", []),
         reason: "timeline_exhausted",
       },
       {
-        cursorPage: page([postAt("old", "2026-08-01T00:00:00.000Z")], "cursor-2", ["old"], 498),
+        cursorPage: page([postAt("old", "2026-08-01T00:00:00.000Z")], "cursor-2", ["old"]),
         reason: "not_before_reached",
       },
     ];
@@ -46,7 +46,7 @@ describe("停止中投稿の補完", () => {
             cursor?: string,
           ): Promise<InternalTimelineFetchResult> {
             requests.push(cursor ?? null);
-            if (cursor === undefined) return page([post("3")], "end-1", ["3"], 499);
+            if (cursor === undefined) return page([post("3")], "end-1", ["3"]);
             controller.abort();
             return cursorPage;
           },
@@ -91,9 +91,9 @@ describe("停止中投稿の補完", () => {
       const controller = new AbortController();
       const requests: Array<string | null> = [];
       const pages = new Map<string, InternalTimelineFetchResult>([
-        ["latest", page([post("3"), post("2")], "cursor-1", ["3", "2"], 499)],
-        ["cursor-1", page([post("2"), post("1")], "cursor-2", ["2", "1"], 498)],
-        ["cursor-2", page([post("1"), post("0")], null, ["1", "0"], 497)],
+        ["latest", page([post("3"), post("2")], "cursor-1", ["3", "2"])],
+        ["cursor-1", page([post("2"), post("1")], "cursor-2", ["2", "1"])],
+        ["cursor-2", page([post("1"), post("0")], null, ["1", "0"])],
       ]);
       const client = {
         async fetchUserTweetsAndReplies(
@@ -157,7 +157,7 @@ describe("停止中投稿の補完", () => {
           async fetchUserTweetsAndReplies(_target, cursor) {
             requests.push(cursor ?? null);
             if (requests.length === 4) controller.abort();
-            return page([], cursor === undefined ? "cursor-1" : null, [], 499);
+            return page([], cursor === undefined ? "cursor-1" : null, []);
           },
         },
         targets: context.targets,
@@ -310,7 +310,6 @@ describe("停止中投稿の補完", () => {
               ],
               "second-cursor",
               ["offline-before-route", "offline-after-route"],
-              499,
             );
           }
           controller.abort();
@@ -322,7 +321,6 @@ describe("停止中投稿の補完", () => {
             ],
             "unused-cursor",
             ["boundary-1", "boundary-2", "boundary-3"],
-            498,
           );
         },
       };
@@ -399,12 +397,7 @@ describe("停止中投稿の補完", () => {
       const pages = new Map<string | null, InternalTimelineFetchResult>([
         [
           null,
-          page(
-            [offline[0]!, oldPostOfOther],
-            "gap",
-            [offline[0]!.postId, oldPostOfOther.postId],
-            499,
-          ),
+          page([offline[0]!, oldPostOfOther], "gap", [offline[0]!.postId, oldPostOfOther.postId]),
         ],
         [
           "gap",
@@ -412,10 +405,9 @@ describe("停止中投稿の補完", () => {
             offline.slice(1),
             "rest",
             offline.slice(1).map((value) => value.postId),
-            498,
           ),
         ],
-        ["rest", page([unfinished], null, [unfinished.postId], 497)],
+        ["rest", page([unfinished], null, [unfinished.postId])],
       ]);
       const controller = new AbortController();
       const requests: Array<string | null> = [];
@@ -427,7 +419,7 @@ describe("停止中投稿の補完", () => {
           async fetchUserTweetsAndReplies(_target, cursor) {
             requests.push(cursor ?? null);
             if (cursor === "rest" || requests.length > 10) controller.abort();
-            return pages.get(cursor ?? null) ?? page([], null, [], 496);
+            return pages.get(cursor ?? null) ?? page([], null, []);
           },
         },
         targets: context.targets,
@@ -570,8 +562,8 @@ describe("停止中投稿の補完", () => {
         ): Promise<InternalTimelineFetchResult> {
           requests.push(cursor ?? null);
           return cursor === undefined
-            ? page([alreadyFetched], "unused-latest-cursor", [alreadyFetched.postId], 499)
-            : page([post("1"), post("2")], "cursor-2", ["1", "2"], 498);
+            ? page([alreadyFetched], "unused-latest-cursor", [alreadyFetched.postId])
+            : page([post("1"), post("2")], "cursor-2", ["1", "2"]);
         },
       };
       const originalAcquire = context.backlog.acquire.bind(context.backlog);
@@ -701,15 +693,15 @@ describe("停止中投稿の補完", () => {
       setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       const controller = new AbortController();
       const failed = (fields: Partial<InternalTimelineFetchResult>) => ({
-        ...page([], null, [], 499),
+        ...page([], null, []),
         ...fields,
       });
       const responses = [
         failed({ responseStatus: 500, error: "HTTP 500" }),
         failed({ parseError: "latest-unreadable" }),
-        page([post("3")], "cursor-1", ["3"], 498),
+        page([post("3")], "cursor-1", ["3"]),
         failed({ responseStatus: 500, error: "HTTP 500" }),
-        page([post("3")], "cursor-1", ["3"], 497),
+        page([post("3")], "cursor-1", ["3"]),
         failed({ parseError: "backfill-unreadable" }),
       ];
       const requests: Array<string | null> = [];
@@ -996,8 +988,14 @@ describe("永続送信キュー", () => {
     try {
       const targetId = addTarget(context, { handle: "example" });
       const { route } = context.routes.add({ targetId, guildId: "g", channelId: "c" });
-      enqueue(context, targetId, route.id, "2", "2026-09-03T02:00:00.000Z");
-      enqueue(context, targetId, route.id, "1", "2026-09-03T01:00:00.000Z");
+      enqueue(context, targetId, route.id, "2", {
+        postCreatedAt: "2026-09-03T02:00:00.000Z",
+        queuedAt: "2026-09-03T03:00:00.000Z",
+      });
+      enqueue(context, targetId, route.id, "1", {
+        postCreatedAt: "2026-09-03T01:00:00.000Z",
+        queuedAt: "2026-09-03T04:00:00.000Z",
+      });
       const sender = createRecordingSender();
 
       await new DeliveryService(context.routes, context.deliveries, sender).drain();
@@ -1077,7 +1075,7 @@ describe("永続送信キュー", () => {
           mediaTypes: [],
         }),
       ).toMatchObject({ filtered: 1, sent: 0 });
-      enqueue(context, targetId, route.id, "pending", "2020-01-01T00:00:00.000Z");
+      enqueue(context, targetId, route.id, "pending", { queuedAt: "2020-01-01T00:00:00.000Z" });
       await applyRetentionInChunks({
         maintenance: context.maintenance,
         rawBefore: "2026-09-01T00:00:00.000Z",
@@ -1197,13 +1195,10 @@ function page(
   posts: ReturnType<typeof post>[],
   bottomCursor: string | null,
   regularPostIds: string[],
-  remaining: number,
 ): InternalTimelineFetchResult {
   return timelineResult({
     fetchedAt: "2026-09-03T00:00:10.000Z",
     completedAt: "2026-09-03T00:00:10.100Z",
-    rateLimitLimit: 500,
-    rateLimitRemaining: remaining,
     posts,
     regularPostIds,
     unpinnedPostIds: posts.map((value) => postIdAt(value.createdAt)),
@@ -1257,7 +1252,10 @@ function enqueue(
   targetId: number,
   routeId: number,
   postId: string,
-  queuedAt = "2026-09-03T00:00:00.000Z",
+  {
+    queuedAt = "2026-09-03T00:00:00.000Z",
+    postCreatedAt = queuedAt,
+  }: { queuedAt?: string; postCreatedAt?: string } = {},
 ): void {
   enqueueDelivery(context, {
     targetId,
@@ -1265,7 +1263,7 @@ function enqueue(
     postId,
     postUrl: `https://x.com/example/status/${postId}`,
     kindsJson: '["posts"]',
-    postCreatedAt: queuedAt,
+    postCreatedAt,
     source: "internal_graphql",
     sourceRecordId: 1,
     queuedAt,
