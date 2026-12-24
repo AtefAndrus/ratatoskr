@@ -27,7 +27,7 @@ fi
 
 # モデル、基本の設定から変える定数 (無ければ -)、期待する結果。
 # 期待する結果は、違反が無い (pass)、性質の名前 (その性質だけを検査して、違反すること)、
-# conform (違反が無く、出力した遷移がコードと一致すること) のどれかである。
+# safety (時相の性質を除いて、違反が無いこと)、conform (違反が無く、出力した遷移がコードと一致すること) のどれかである。
 readonly expectations="
 Delivery -                          pass
 Delivery MUT_RECOVER_FRESH=TRUE     NoUnexcusedDuplicate
@@ -38,6 +38,19 @@ Delivery MUT_FORGET_UNSAVED=TRUE    NoUnexcusedDuplicate
 Delivery MUT_SENT_SAME_ATTEMPT=TRUE SavedSuccessIsFinal
 Delivery MUT_NO_RECOVER=TRUE        EventuallySent
 Delivery DUMP=TRUE                  conform
+Backlog  -                          safety
+Backlog  MaxPosts=8                 pass
+Backlog  NumReceivers=2,MaxCrashes=1 safety
+Backlog  MUT_KEEP_CURSOR=TRUE       NoGap
+Backlog  MUT_KEEP_CURSOR=TRUE       NoGapBeyondCursor
+Backlog  MUT_MOVE_BOUNDARY=TRUE     NoGap
+Backlog  MUT_SAVE_ANY_CURSOR=TRUE,NumReceivers=2,MaxCrashes=1 NoGap
+Backlog  MUT_BASELINE_NOW=TRUE      NoGap
+Backlog  MUT_NO_BACKFILL=TRUE       EventuallyQueued
+Backlog  SHORT_GAPS=FALSE           NoGap
+Backlog  CRASH_SAVING=TRUE          NoGap
+Backlog  DUMP=TRUE,MaxCrashes=1     conform
+Backlog  DUMP=TRUE,NumReceivers=2,MaxPosts=5,MaxCrashes=0 conform
 "
 
 edit() { sed "$1" "$2" >"$2.new" && mv "$2.new" "$2"; }
@@ -57,7 +70,7 @@ conform() {
 
 check() {
   local spec=$1 overrides=$2 expected=$3
-  local dir="$work/$spec-$overrides" status=0 pair name
+  local dir="$work/$spec-$overrides-$expected" status=0 pair name
   mkdir "$dir"
   cp "$root/formal/$spec.tla" "$root/formal/$spec.cfg" "$dir/"
   cd "$dir"
@@ -70,7 +83,7 @@ check() {
   fi
   case $expected in
     pass) ;;
-    conform) edit '/^PROPERTIES /d' "$spec.cfg" ;;
+    safety | conform) edit '/^PROPERTIES /d' "$spec.cfg" ;;
     Eventually*) edit '/^INVARIANTS /d; s/^PROPERTIES .*/PROPERTIES '"$expected/" "$spec.cfg" ;;
     *) edit '/^PROPERTIES /d; s/^INVARIANTS .*/INVARIANTS '"$expected/" "$spec.cfg" ;;
   esac
@@ -82,7 +95,7 @@ check() {
   # TLC の終了コードは、違反が無ければ 0、不変条件の違反なら 12、時相の性質の違反なら 13 である。
   local ok=false
   case $expected in
-    pass | conform) [ "$status" -eq 0 ] && grep -q 'No error has been found' out.log && ok=true ;;
+    pass | safety | conform) [ "$status" -eq 0 ] && grep -q 'No error has been found' out.log && ok=true ;;
     Eventually*) [ "$status" -eq 13 ] && grep -q 'Temporal properties were violated' out.log && ok=true ;;
     *) [ "$status" -eq 12 ] && grep -q "Invariant $expected is violated" out.log && ok=true ;;
   esac

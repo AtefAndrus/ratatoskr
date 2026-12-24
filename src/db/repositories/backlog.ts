@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
 
+import { xSnowflakeTimestampMs } from "../../x/snowflake";
+
 export type BacklogState = "pending" | "complete";
 
 /**
@@ -86,8 +88,19 @@ function classifyBacklogPage(progress: BacklogProgress, page: BacklogPage): stri
   return progress.pagesFetched + 1 >= BACKLOG_PAGE_LIMIT ? "page_limit_reached" : "page_saved";
 }
 
+type StartupInitialization =
+  /** `coveredUntil` は、起動の前の最後の正常な通常取得の時刻。 */
+  { state: "awaiting_latest"; coveredUntil: string | null } | { state: "complete" };
+
+/** 起動後に成功した通常取得のページ。 */
+interface LatestPage {
+  bottomCursor: string | null;
+  /** 監視対象本人の通常エントリ。 */
+  ownRegularPostIds: readonly string[];
+}
+
 export class BacklogRepository {
-  private readonly startupInitialization = new Map<number, "awaiting_latest" | "complete">();
+  private readonly startupInitialization = new Map<number, StartupInitialization>();
 
   constructor(private readonly db: Database) {}
 
@@ -95,18 +108,29 @@ export class BacklogRepository {
   prepareForStartup(targetId: number): boolean {
     const existing = this.get(targetId);
     if (existing === null) this.startupInitialization.delete(targetId);
-    const state = this.startupInitialization.get(targetId);
-    if (state !== undefined) return state === "awaiting_latest";
-    if (this.ensure(targetId) === null) return false;
-    this.startupInitialization.set(targetId, "awaiting_latest");
+    const initialization = this.startupInitialization.get(targetId);
+    if (initialization !== undefined) return initialization.state === "awaiting_latest";
+    const now = new Date().toISOString();
+    const progress = this.ensure(targetId, now);
+    if (progress === null) return false;
+    const covered = this.findBaseline(targetId, progress.notBefore, now, false);
+    this.startupInitialization.set(targetId, {
+      state: "awaiting_latest",
+      coveredUntil: covered?.fetchedAt ?? null,
+    });
     return true;
   }
 
-  /** 複数 collector の通常取得が重なっても、最初の成功だけで補完開始位置を確定する。 */
-  startFromLatestOnce(targetId: number, bottomCursor: string | null, now: string): void {
-    if (this.startupInitialization.get(targetId) !== "awaiting_latest") return;
-    this.startFromLatest(targetId, bottomCursor, now);
-    this.startupInitialization.set(targetId, "complete");
+  /** 複数 collector の通常取得が重なっても、補完開始位置を確定するのは、決められるページが最初に届いた 1 回だけである。 */
+  startFromLatestOnce(targetId: number, page: LatestPage, now: string): void {
+    const initialization = this.startupInitialization.get(targetId);
+    if (initialization?.state !== "awaiting_latest") return;
+    const restart = !reachesBackTo(page, initialization.coveredUntil);
+    this.startFromLatest(targetId, page.bottomCursor, now, restart);
+    // 補完し直す位置が分からないだけなので、済みにせず、次の通常取得で決め直す。
+    const undecided = restart && page.bottomCursor === null;
+    if (undecided && typeof this.get(targetId)?.nextCursor === "string") return;
+    this.startupInitialization.set(targetId, { state: "complete" });
   }
 
   /**
@@ -224,17 +248,30 @@ export class BacklogRepository {
     ).map(toProgress);
   }
 
-  startFromLatest(targetId: number, bottomCursor: string | null, now: string): void {
+  /**
+   * 途中の補完があれば、そのカーソルから続ける。
+   * `restart` は、そのカーソルより新しい側に取得していない投稿が残るときに渡し、最新のページから補完し直す。
+   * 境界 (`not_before`) は変えないので、前のカーソルの先に残っていた投稿もたどり直して拾う。
+   * 前にたどった範囲で絞り込みに落ちた投稿は記録が無いので、その間に絞り込みを緩めていれば、今の設定で送られる。
+   */
+  startFromLatest(
+    targetId: number,
+    bottomCursor: string | null,
+    now: string,
+    restart = false,
+  ): void {
     this.db
       .query(
         `UPDATE backlog_progress
-         SET next_cursor = $bottomCursor,
+         SET next_cursor = $bottomCursor, seen_cursors_json = '[]', pages_fetched = 0,
+             lease_receiver_id = NULL, lease_until = NULL,
              state = CASE WHEN $bottomCursor IS NULL THEN 'complete' ELSE 'pending' END,
              last_stop_reason = CASE WHEN $bottomCursor IS NULL THEN 'bottom_cursor_missing' ELSE 'page_saved' END,
              updated_at = $now
-         WHERE target_id = $targetId AND next_cursor IS NULL`,
+         WHERE target_id = $targetId
+           AND (next_cursor IS NULL OR ($restart = 1 AND $bottomCursor IS NOT NULL))`,
       )
-      .run({ targetId, bottomCursor, now });
+      .run({ targetId, bottomCursor, now, restart: restart ? 1 : 0 });
   }
 
   acquire(
@@ -298,6 +335,19 @@ export class BacklogRepository {
       )
       .run({ targetId, receiverId, reason, now });
   }
+}
+
+/**
+ * 会話のモジュールの投稿と他人の投稿は、新しい側のページにも古いものが混ざりうるので数えない。
+ * 判定できないときは、届いていないとみなす。補完し直しても、送信済みの投稿は重複排除で送られない。
+ */
+function reachesBackTo(page: LatestPage, coveredUntil: string | null): boolean {
+  if (coveredUntil === null) return false;
+  const coveredUntilMs = new Date(coveredUntil).getTime();
+  return page.ownRegularPostIds.some((postId) => {
+    const postedAtMs = xSnowflakeTimestampMs(postId);
+    return postedAtMs !== null && postedAtMs < coveredUntilMs;
+  });
 }
 
 function toProgress(row: RawBacklogProgress): BacklogProgress {
