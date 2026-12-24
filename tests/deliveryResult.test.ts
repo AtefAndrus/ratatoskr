@@ -210,7 +210,9 @@ describe("送信の結果の保存", () => {
     await withRoute(async (context, routeId, targetId) => {
       jest.useFakeTimers({ now: NOW });
       enqueue(context, targetId, routeId, "1");
+      let touches = 0;
       context.deliveries.touchSending = () => {
+        touches += 1;
         throw new Error("database is locked");
       };
       const accepted = Promise.withResolvers<{ messageId: string; embedLinks: null }>();
@@ -220,6 +222,7 @@ describe("送信の結果の保存", () => {
       const drained = service.drain();
 
       expect(() => jest.advanceTimersByTime(30_000)).not.toThrow();
+      expect(touches).toBeGreaterThan(0);
 
       accepted.resolve({ messageId: "m", embedLinks: null });
       await drained;

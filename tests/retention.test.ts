@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 
-import { EXPIRING_AUDIT_TABLES } from "../src/db/repositories/maintenance";
+import {
+  EXPIRING_AUDIT_TABLES,
+  OBSERVATION_DELETE_BATCH_SIZE,
+} from "../src/db/repositories/maintenance";
 import {
   applyRetentionInChunks,
   type RetentionWatermarks,
@@ -98,7 +101,7 @@ describe("保持期間の整理の分割", () => {
     try {
       const old = "2026-09-01T00:00:00.000Z";
       const later = "2026-09-02T00:00:00.000Z";
-      seedObservations(context, 201, old, 404);
+      seedObservations(context, OBSERVATION_DELETE_BATCH_SIZE + 1, old, 404);
       seedObservations(context, 1, old);
       const watermarks: RetentionWatermarks = new Map();
       const run = (rowsBefore: string) =>
@@ -117,7 +120,7 @@ describe("保持期間の整理の分割", () => {
       seedObservations(context, 1, later);
       expect((await run("2026-09-03T00:00:00.000Z")).rowsDeleted).toBe(1);
       const successes = context.observations
-        .listRecent(250)
+        .listRecent(OBSERVATION_DELETE_BATCH_SIZE + 10)
         .filter(({ responseStatus }) => responseStatus === 200);
       expect(successes.map(({ fetchedAt }) => fetchedAt)).toEqual([olderInsert]);
     } finally {
@@ -424,7 +427,8 @@ describe("保持期間の整理の分割", () => {
   test("失敗した観測が上限件数より多くても、監査期限を過ぎた行をすべて消す", async () => {
     const context = createTestContext();
     try {
-      seedObservations(context, 201, "2026-08-01T00:00:00.000Z", 404);
+      const count = OBSERVATION_DELETE_BATCH_SIZE + 1;
+      seedObservations(context, count, "2026-08-01T00:00:00.000Z", 404);
       const result = await applyRetentionInChunks({
         maintenance: context.maintenance,
         rawBefore: "2026-08-01T00:00:00.000Z",
@@ -433,7 +437,7 @@ describe("保持期間の整理の分割", () => {
         watermarks: new Map(),
         yieldToEventLoop: async () => undefined,
       });
-      expect(result.rowsDeleted).toBe(201);
+      expect(result.rowsDeleted).toBe(count);
     } finally {
       context.db.close();
     }

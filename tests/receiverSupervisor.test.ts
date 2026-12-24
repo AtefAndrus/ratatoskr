@@ -2,10 +2,9 @@ import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 
 import * as autopush from "../src/autopush/client";
 import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
-import { XInternalGraphqlClient } from "../src/x/internalGraphql";
+import * as clientTransactionId from "../src/x/clientTransactionId";
 import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
 import { addReceiver, addTarget, createTestContext, type TestContext } from "./helpers/database";
-import { timelineResult } from "./helpers/timeline";
 import { advanceTimers, flushPromises } from "./helpers/timers";
 import { userResponse } from "./helpers/xUser";
 
@@ -173,6 +172,11 @@ describe("監視対象の設定で X とやり取りした記録", () => {
 
 const SYNC_INTERVAL_MS = 60_000;
 
+/** 投稿を含まない、成功した取得の応答。 */
+const EMPTY_TIMELINE = {
+  data: { user: { result: { timeline: { timeline: { instructions: [] } } } } },
+};
+
 interface Supervised {
   context: TestContext;
   supervisor: ReceiverSupervisor;
@@ -200,7 +204,10 @@ function addReadyReceiver(context: TestContext, label: string, csrfToken: string
   }
 }
 
-/** 既定では受信アカウント 1 つと監視対象 1 つで監督を動かし、外との通信は偽物に差し替える。 */
+/**
+ * 既定では受信アカウント 1 つと監視対象 1 つで監督を動かし、外との通信は偽物に差し替える。
+ * 監督は通信の失敗を記録して動き続けるので、予定に無い通信は、最後にまとめて確認する。
+ */
 async function supervise(
   run: (supervised: Supervised) => Promise<void>,
   sendAlert: (message: string) => Promise<void> = async () => undefined,
@@ -216,23 +223,47 @@ async function supervise(
   const listening: string[] = [];
   const polls: Supervised["polls"] = [];
   const statuses = new Map<string, number>();
+  const unexpected: string[] = [];
   const spies = [
     spyOn(autopush, "listenAutopush").mockImplementation(async (session, _onMessage, signal) => {
       listening.push(session.uaid);
       await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
       listening.pop();
     }),
-    spyOn(XInternalGraphqlClient.prototype, "fetchUserTweetsAndReplies").mockImplementation(
-      async function (this: XInternalGraphqlClient, { handle }) {
-        const { csrfToken } = this["credentials"];
-        polls.push({ csrfToken, handle });
-        const status = statuses.get(csrfToken) ?? 200;
-        return timelineResult({
-          responseStatus: status,
-          error: status === 200 ? null : `HTTP ${status}`,
-        });
+    spyOn(autopush, "registerAutopush").mockImplementation(async () => {
+      unexpected.push("registerAutopush");
+      throw new Error("予定に無い登録");
+    }),
+    spyOn(InternalGraphqlConfigurationProvider.prototype, "get").mockResolvedValue({
+      operations: {
+        UserTweetsAndReplies: { queryId: "query", features: {} },
+        TweetResultByRestId: { queryId: "lookup", features: {} },
       },
-    ),
+      pairs: [{ verification: "AQID", animationKey: "k" }],
+    }),
+    // 本物は別スレッドでハッシュを計算するので、偽の時計を進める間に終わるとは限らない。
+    spyOn(clientTransactionId, "generateClientTransactionId").mockResolvedValue("transaction"),
+    spyOn(globalThis, "fetch").mockImplementation((async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const headers = new Headers(init?.headers);
+      const csrfToken = headers.get("x-csrf-token");
+      const handle = /^https:\/\/x\.com\/(\w+)\/with_replies$/.exec(
+        headers.get("referer") ?? "",
+      )?.[1];
+      if (
+        !url.startsWith("https://x.com/i/api/graphql/query/UserTweetsAndReplies?") ||
+        csrfToken === null ||
+        handle === undefined
+      ) {
+        unexpected.push(url);
+        throw new Error("予定に無い要求");
+      }
+      polls.push({ csrfToken, handle });
+      return Response.json(EMPTY_TIMELINE, { status: statuses.get(csrfToken) ?? 200 });
+    }) as typeof fetch),
   ];
   const supervisor = new ReceiverSupervisor({
     ...context,
@@ -261,6 +292,7 @@ async function supervise(
         expect(polled()).toBe(count);
       },
     });
+    expect(unexpected).toEqual([]);
   } finally {
     controller.abort();
     await running;
@@ -306,14 +338,15 @@ describe("認証の切れた受信アカウントの担当", () => {
   });
 
   test("取得を拒否され続けた受信アカウントの監視対象は、残りの受信アカウントが取得し始める", async () => {
-    const handles = ["one", "two", "three"];
+    const handles = ["one", "two", "three", "four", "five", "six"];
+    const labels = ["a", "b", "c"];
     await supervise(
       async ({ polls, respondWith }) => {
         const polledHandles = async (): Promise<Record<string, string[]>> => {
           polls.length = 0;
           await advanceTimers(30 * 60_000);
           return Object.fromEntries(
-            ["a", "b", "c"].map((csrfToken) => [
+            labels.map((csrfToken) => [
               csrfToken,
               handles.filter((handle) =>
                 polls.some((poll) => poll.csrfToken === csrfToken && poll.handle === handle),
@@ -324,21 +357,25 @@ describe("認証の切れた受信アカウントの担当", () => {
         // 起動した直後は、受信アカウントが出そろう前の分け方で取得する。
         await advanceTimers(60_000);
         const before = await polledHandles();
-        expect(before.b!.length).toBeLessThan(handles.length);
-        expect(before.c!.length).toBeLessThan(handles.length);
+        // どの対象も 3 つのうち 2 つが担当するので、担当の最も少ない受信アカウントは必ず全対象を持たない。
+        // その足りない対象は残りの 2 つがどちらも持つので、どちらが拒否されても、足りない側が引き継ぐ。
+        const [taking, refused, other] = labels.toSorted(
+          (left, right) => before[left]!.length - before[right]!.length,
+        ) as [string, string, string];
+        expect(before[taking]!.length).toBeLessThan(handles.length);
 
-        respondWith(401, "b");
+        respondWith(401, refused);
         await advanceTimers(30 * 60_000);
 
         const after = await polledHandles();
-        expect(after.a).toEqual(handles);
-        expect(after.b).toEqual(before.b);
-        expect(after.c).toEqual(handles);
+        expect(after[taking]).toEqual(handles);
+        expect(after[refused]).toEqual(before[refused]);
+        expect(after[other]).toEqual(handles);
       },
       undefined,
       (context) => {
         for (const handle of handles) addTarget(context, { handle });
-        for (const label of ["a", "b", "c"]) addReadyReceiver(context, label, label);
+        for (const label of labels) addReadyReceiver(context, label, label);
       },
     );
   });

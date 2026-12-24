@@ -99,6 +99,15 @@ describe("監視対象の受信アカウントへの振り分け", () => {
     expect(Math.max(...loads)).toBeLessThan(6);
   });
 
+  test("担当ゼロの受信が選ぶ 1 件は、同じ引数なら変わらない", () => {
+    const few = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    // 対象 3 件を 2 台ずつが担当するので、10 台のうち 4 台以上は担当ゼロになる。
+    const receiverIds = Array.from({ length: 10 }, (_, index) => index + 1);
+    const assign = () => receiverIds.map((id) => assignTargets(few, id, receiverIds));
+    const first = assign();
+    for (let round = 0; round < 10; round += 1) expect(assign()).toEqual(first);
+  });
+
   test("一覧が空、または自分が載っていないときは全対象を持つ", () => {
     expect(assignTargets(targets, 5, [])).toHaveLength(targets.length);
     expect(assignTargets(targets, 99, [1, 2, 3])).toHaveLength(targets.length);
