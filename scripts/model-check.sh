@@ -28,8 +28,15 @@ fi
 # モデル、基本の設定から変える定数 (無ければ -)、期待する結果。
 # 期待する結果は、違反が無い (pass)、性質の名前 (その性質だけを検査して、違反すること)、
 # safety (時相の性質を除いて、違反が無いこと)、conform (違反が無く、出力した遷移がコードと一致すること) のどれかである。
+# 4 つずつ並べて実行するので、長くかかるものを先に書く。
 readonly expectations="
 Delivery -                          pass
+Backlog  MaxPosts=8                 pass
+Backlog  -                          safety
+Backlog  NumReceivers=2,MaxCrashes=1 safety
+Delivery DUMP=TRUE                  conform
+Backlog  DUMP=TRUE,MaxCrashes=1     conform
+Backlog  DUMP=TRUE,NumReceivers=2,MaxPosts=5,MaxCrashes=0 conform
 Delivery MUT_RECOVER_FRESH=TRUE     NoUnexcusedDuplicate
 Delivery MUT_RECOVER_OWN=TRUE       NoUnexcusedDuplicate
 Delivery MUT_CLAIM_SENDING=TRUE     NoUnexcusedDuplicate
@@ -37,10 +44,6 @@ Delivery MUT_FAIL_ANY_ATTEMPT=TRUE  NoUnexcusedDuplicate
 Delivery MUT_FORGET_UNSAVED=TRUE    NoUnexcusedDuplicate
 Delivery MUT_SENT_SAME_ATTEMPT=TRUE SavedSuccessIsFinal
 Delivery MUT_NO_RECOVER=TRUE        EventuallySent
-Delivery DUMP=TRUE                  conform
-Backlog  -                          safety
-Backlog  MaxPosts=8                 pass
-Backlog  NumReceivers=2,MaxCrashes=1 safety
 Backlog  MUT_KEEP_CURSOR=TRUE       NoGap
 Backlog  MUT_KEEP_CURSOR=TRUE       NoGapBeyondCursor
 Backlog  MUT_MOVE_BOUNDARY=TRUE     NoGap
@@ -49,8 +52,6 @@ Backlog  MUT_BASELINE_NOW=TRUE      NoGap
 Backlog  MUT_NO_BACKFILL=TRUE       EventuallyQueued
 Backlog  SHORT_GAPS=FALSE           NoGap
 Backlog  CRASH_SAVING=TRUE          NoGap
-Backlog  DUMP=TRUE,MaxCrashes=1     conform
-Backlog  DUMP=TRUE,NumReceivers=2,MaxPosts=5,MaxCrashes=0 conform
 "
 
 edit() { sed "$1" "$2" >"$2.new" && mv "$2.new" "$2"; }
@@ -118,11 +119,13 @@ check() {
 pids=()
 while read -r spec overrides expected; do
   [ -n "$spec" ] || continue
+  [ "$spec" = "${1:-$spec}" ] || continue
   while [ "$(jobs -rp | wc -l)" -ge 4 ]; do sleep 0.1; done
   (check "$spec" "$overrides" "$expected") >"$work/${#pids[@]}.result" 2>&1 &
   pids+=($!)
 done <<<"$expectations"
 
+[ "${#pids[@]}" -gt 0 ] || { echo "モデル $1 が無い" >&2; exit 1; }
 failed=0
 for index in "${!pids[@]}"; do
   wait "${pids[$index]}" || failed=1

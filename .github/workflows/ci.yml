@@ -50,7 +50,7 @@ jobs:
       - run: bun run format:check
       - run: bun run lint
       - run: bun run typecheck
-      - run: bun test
+      - run: bun test --parallel
       - run: bun run lint:md
 
   actions-security:
@@ -79,6 +79,9 @@ jobs:
 
   # Java は ubuntu-latest に入っているものを使う。
   model-check:
+    strategy:
+      matrix:
+        spec: [Delivery, Backlog]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,7 +92,7 @@ jobs:
           version: "2026.12.10"
           install_args: bun
       - run: bun install --frozen-lockfile
-      - run: bun run model:check
+      - run: bun run model:check ${{ matrix.spec }}
 
   # ブランチ保護は単一の必須チェック名 "ci" を要求する。ジョブを増減しても保護設定を触らずに済むよう、
   # ここで全ジョブの結果を 1 つに束ねる。
