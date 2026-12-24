@@ -8,7 +8,7 @@ import type {
   QueuedDelivery,
 } from "../db/repositories/deliveries";
 import type { GuildSettingsRepository } from "../db/repositories/guildSettings";
-import type { RouteRecord, RouteRepository } from "../db/repositories/routes";
+import type { RouteRepository } from "../db/repositories/routes";
 import { isFxEmbedDomain, rewritePostUrl } from "../linkDomain";
 import { isMediaAllowed, type MediaFilter, type MediaTypes } from "../mediaFilter";
 import { isKindAllowed, type PostKind, type RouteKinds } from "../postKinds";
@@ -165,7 +165,7 @@ export class DeliveryService {
   }
 
   private async prepare(post: DeliverablePost, attemptedAt: string): Promise<PreparedPost> {
-    const routes = dedupeByChannel(this.routes.listEnabledByTarget(post.targetId));
+    const routes = this.routes.listEnabledByTarget(post.targetId);
     let filtered = 0;
     const kinds = new KindsResolver(post.kinds);
     const media = new MediaResolver(post.mediaTypes);
@@ -391,12 +391,4 @@ class MediaResolver {
     });
     return await this.resolved;
   }
-}
-
-function dedupeByChannel(routes: RouteRecord[]): RouteRecord[] {
-  const byChannel = new Map<string, RouteRecord>();
-  for (const route of routes) {
-    if (!byChannel.has(route.channelId)) byChannel.set(route.channelId, route);
-  }
-  return [...byChannel.values()];
 }
