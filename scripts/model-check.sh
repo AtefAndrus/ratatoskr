@@ -2,6 +2,8 @@
 # formal/ のモデルを TLC で検査し、モデルの遷移を実際のコードで再生して照合する。使い方と結果の読み方は docs/verification.md にある。
 set -euo pipefail
 
+[ $# -le 1 ] || { echo "渡せるモデルの名前は 1 つだけである" >&2; exit 1; }
+
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 readonly root=$PWD
 
@@ -29,6 +31,7 @@ fi
 # 期待する結果は、違反が無い (pass)、性質の名前 (その性質だけを検査して、違反すること)、
 # safety (時相の性質を除いて、違反が無いこと)、conform (違反が無く、出力した遷移がコードと一致すること) のどれかである。
 # 4 つずつ並べて実行するので、長くかかるものを先に書く。
+# モデルを足すときは、.github/workflows/ci.yml の model-check の matrix にも足す。
 readonly expectations="
 Delivery -                          pass
 Backlog  MaxPosts=8                 pass

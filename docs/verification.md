@@ -79,6 +79,7 @@
 ## 検査の中身
 
 `bun run model:check` (`scripts/model-check.sh`) は、次の 3 種類を並べて実行し、1 つでも期待と違えば失敗する。
+引数に `Delivery` か `Backlog` を渡すと、そのモデルだけを検査する。
 `tla2tools.jar` は初回に取得し、SHA-256 を確認して `~/.cache/ratatoskr/` に置く。
 
 1. **モデルの検査**：設計どおりのモデルで、上の性質に違反する順序が無いことを確認する。

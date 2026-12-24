@@ -80,7 +80,10 @@ jobs:
   # Java は ubuntu-latest に入っているものを使う。
   model-check:
     strategy:
+      # 片方が失敗しても、もう片方の結果を出す。
+      fail-fast: false
       matrix:
+        # scripts/model-check.sh の一覧にあるモデルをすべて並べる。
         spec: [Delivery, Backlog]
     runs-on: ubuntu-latest
     steps:
