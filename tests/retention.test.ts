@@ -1,7 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 
 import { EXPIRING_AUDIT_TABLES } from "../src/db/repositories/maintenance";
-import { applyRetentionInChunks, type RetentionWatermarks } from "../src/maintenance/retention";
+import {
+  applyRetentionInChunks,
+  type RetentionWatermarks,
+  runRetentionLoop,
+} from "../src/maintenance/retention";
 import {
   addReceiver,
   addTarget,
@@ -10,6 +14,7 @@ import {
   recordSql,
   type TestContext,
 } from "./helpers/database";
+import { advanceTimers } from "./helpers/timers";
 
 describe("保持期間の整理の分割", () => {
   test("失敗した観測と監査用の記録は監査期限まで残し、成功した観測は通常期限で消す", async () => {
@@ -286,8 +291,8 @@ describe("保持期間の整理の分割", () => {
   test("同じ時刻の行が上限行数より多くても、続きから取りこぼさずにたどる", async () => {
     const context = createTestContext();
     try {
-      seedObservations(context, 2_500, "2026-09-01T00:00:00.000Z");
-      seedObservations(context, 5, "2026-09-01T00:00:01.000Z");
+      seedObservations(context, 2_500, "2026-09-01T00:00:01.000Z");
+      seedObservations(context, 5, "2026-09-01T00:00:00.000Z");
       const result = await applyRetentionInChunks({
         maintenance: context.maintenance,
         rawBefore: "2026-09-02T00:00:00.000Z",
@@ -415,6 +420,87 @@ describe("保持期間の整理の分割", () => {
       context.db.close();
     }
   });
+
+  test("失敗した観測が上限件数より多くても、監査期限を過ぎた行をすべて消す", async () => {
+    const context = createTestContext();
+    try {
+      seedObservations(context, 201, "2026-08-01T00:00:00.000Z", 404);
+      const result = await applyRetentionInChunks({
+        maintenance: context.maintenance,
+        rawBefore: "2026-08-01T00:00:00.000Z",
+        rowsBefore: "2026-08-01T00:00:00.000Z",
+        auditBefore: "2026-09-01T00:00:00.000Z",
+        watermarks: new Map(),
+        yieldToEventLoop: async () => undefined,
+      });
+      expect(result.rowsDeleted).toBe(201);
+    } finally {
+      context.db.close();
+    }
+  });
+});
+
+describe("保持期間の定期の整理", () => {
+  const NOW = new Date("2026-12-01T00:00:00.000Z");
+  const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString();
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("本文、成功した観測、失敗した観測を、それぞれの保持日数で落とす", async () => {
+    const context = createTestContext();
+    try {
+      for (const at of [daysAgo(1), daysAgo(3), daysAgo(10), daysAgo(40)]) {
+        seedObservations(context, 1, at);
+        seedObservations(context, 1, at, 404);
+      }
+
+      await runLoop(context, 60_000);
+
+      expect(remainingObservations(context)).toEqual([
+        { at: daysAgo(1), status: 200, hasBody: 1 },
+        { at: daysAgo(1), status: 404, hasBody: 1 },
+        { at: daysAgo(3), status: 200, hasBody: 0 },
+        { at: daysAgo(3), status: 404, hasBody: 0 },
+        { at: daysAgo(10), status: 404, hasBody: 0 },
+      ]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("整理が失敗しても、次の周期にもう一度整理する", async () => {
+    const context = createTestContext();
+    try {
+      seedObservations(context, 1, daysAgo(40));
+      const clear = spyOn(context.maintenance, "clearRawTextBatch").mockImplementationOnce(() => {
+        throw new Error("disk full");
+      });
+
+      await runLoop(context, 2 * 60 * 60_000);
+
+      expect(clear.mock.results[0]?.type).toBe("throw");
+      expect(remainingObservations(context)).toEqual([]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  async function runLoop(context: TestContext, ms: number): Promise<void> {
+    jest.useFakeTimers({ now: NOW });
+    const controller = new AbortController();
+    const running = runRetentionLoop({
+      maintenance: context.maintenance,
+      rawRetentionDays: 2,
+      retentionDays: 7,
+      auditRetentionDays: 30,
+      signal: controller.signal,
+    });
+    await advanceTimers(ms);
+    controller.abort();
+    await running;
+  }
 });
 
 /** 本文付きの観測と、生 JSON 付きの投稿 1 行ずつを `fetchedAt` の時刻で入れる。 */
@@ -450,4 +536,13 @@ function seedObservations(
       insertPost.run({ observationId: id });
     }
   })();
+}
+
+function remainingObservations(context: TestContext): unknown[] {
+  return context.db
+    .query(
+      `SELECT fetched_at AS at, response_status AS status, response_text IS NOT NULL AS hasBody
+       FROM internal_graphql_observations ORDER BY id`,
+    )
+    .all();
 }

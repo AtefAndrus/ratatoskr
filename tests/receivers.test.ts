@@ -39,4 +39,31 @@ describe("受信アカウントの認証情報", () => {
       context.db.close();
     }
   });
+
+  test("購読の保存、有効の切り替え、削除は、ほかの受信アカウントを変えない", () => {
+    const context = createTestContext();
+    try {
+      const changed = addReceiver(context, "a");
+      const other = addReceiver(context, "b");
+      const readOther = () => ({
+        record: context.receivers.getById(other),
+        summary: context.receivers.listSummaries().find(({ id }) => id === other),
+      });
+      const before = readOther();
+
+      context.receivers.savePushSubscription(
+        changed,
+        { uaid: "uaid", channelId: "channel", endpoint: "https://push.example/1" },
+        { privateKeyJwk: {}, publicKey: "p256dh", authSecret: "secret" },
+      );
+      context.receivers.markPushRegistered(changed, "2026-09-05T00:00:00.000Z");
+      context.receivers.setEnabled("a", false);
+      expect(readOther()).toEqual(before);
+
+      context.receivers.remove("a");
+      expect(readOther()).toEqual(before);
+    } finally {
+      context.db.close();
+    }
+  });
 });

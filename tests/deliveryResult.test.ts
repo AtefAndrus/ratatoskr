@@ -93,7 +93,8 @@ describe("送信の結果の保存", () => {
   test("停止の後に終わった送信の結果も、停止の処理で保存し直せる", async () => {
     await withRoute(async (context, routeId, targetId) => {
       enqueue(context, targetId, routeId, "1");
-      failSaving(context, 1);
+      enqueue(context, targetId, routeId, "2");
+      failSaving(context, 2);
       const service = new DeliveryService(
         context.routes,
         context.deliveries,
@@ -103,8 +104,8 @@ describe("送信の結果の保存", () => {
 
       service.saveUnsavedOutcomes();
 
-      expect(states(context)).toEqual({ "1": "sent" });
-      expect(claimStates(context)).toEqual(["sent"]);
+      expect(states(context)).toEqual({ "1": "sent", "2": "sent" });
+      expect(claimStates(context)).toEqual(["sent", "sent"]);
     });
   });
 
@@ -176,6 +177,78 @@ describe("送信の結果の保存", () => {
       finish?.();
       await drained;
       expect(states(context)).toEqual({ "1": "sent" });
+    });
+  });
+
+  test("前の送信を終えた後でも、長引く送信の間は行を更新し続ける", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      jest.useFakeTimers({ now: NOW });
+      const accepted = Promise.withResolvers<void>();
+      const sending = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl(_channelId, postUrl) {
+          if (postUrl.endsWith("/2")) await accepted.promise;
+          return { messageId: "m", embedLinks: null };
+        },
+      });
+      enqueue(context, targetId, routeId, "1");
+      await sending.drain();
+      enqueue(context, targetId, routeId, "2");
+      const drained = sending.drain();
+      const other = createRecordingSender();
+
+      jest.advanceTimersByTime(10 * 60_000);
+      await new DeliveryService(context.routes, context.deliveries, other).drain();
+      expect(other.sent).toEqual([]);
+
+      accepted.resolve();
+      await drained;
+      expect(states(context)).toEqual({ "1": "sent", "2": "sent" });
+    });
+  });
+
+  test("送信中の行の更新に失敗しても、例外を外へ出さずに送信の結果を保存する", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      jest.useFakeTimers({ now: NOW });
+      enqueue(context, targetId, routeId, "1");
+      context.deliveries.touchSending = () => {
+        throw new Error("database is locked");
+      };
+      const accepted = Promise.withResolvers<{ messageId: string; embedLinks: null }>();
+      const service = new DeliveryService(context.routes, context.deliveries, {
+        sendPostUrl: async () => await accepted.promise,
+      });
+      const drained = service.drain();
+
+      expect(() => jest.advanceTimersByTime(30_000)).not.toThrow();
+
+      accepted.resolve({ messageId: "m", embedLinks: null });
+      await drained;
+      expect(states(context)).toEqual({ "1": "sent" });
+    });
+  });
+});
+
+describe("同じ DB を開いた別のプロセス", () => {
+  test("送信を待つ間に別のプロセスが送った行は、送り直さない", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      enqueue(context, targetId, routeId, "1");
+      enqueue(context, targetId, routeId, "2");
+      const sender = createRecordingSender();
+      const gate = Promise.withResolvers<void>();
+      const waiting = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl(channelId, postUrl) {
+          await gate.promise;
+          return await sender.sendPostUrl(channelId, postUrl);
+        },
+      });
+      const drained = waiting.drain();
+
+      await new DeliveryService(context.routes, context.deliveries, sender).drain();
+      gate.resolve();
+      await drained;
+
+      expect(sender.sent).toEqual(["c:https://x.com/example/status/2", ...SENT_ONCE]);
+      expect(states(context)).toEqual({ "1": "sent", "2": "sent" });
     });
   });
 });

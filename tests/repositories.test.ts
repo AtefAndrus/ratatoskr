@@ -112,7 +112,9 @@ describe("routes", () => {
       expect(context.routes.add({ targetId: news, guildId: "g1", channelId: "c1" }).created).toBe(
         false,
       );
-      context.routes.add({ targetId: news, guildId: "g2", channelId: "c2" });
+      expect(context.routes.add({ targetId: news, guildId: "g2", channelId: "c2" }).created).toBe(
+        true,
+      );
       context.routes.add({ targetId: tech, guildId: "g1", channelId: "c1" });
 
       expect(
@@ -125,6 +127,23 @@ describe("routes", () => {
       expect(context.routes.remove(news, "c1")).toBe(true);
       expect(context.routes.remove(news, "c1")).toBe(false);
       expect(context.routes.countByTarget(news)).toBe(1);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("補完の進捗は、対象の最後の投稿先を消したときにだけ消える", () => {
+    const context = createTestContext();
+    try {
+      const targetId = addTarget(context);
+      context.routes.add({ targetId, guildId: "g", channelId: "c1" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c2" });
+      context.backlog.ensure(targetId);
+
+      context.routes.remove(targetId, "c1");
+      expect(context.backlog.get(targetId)).not.toBeNull();
+      context.routes.remove(targetId, "c2");
+      expect(context.backlog.get(targetId)).toBeNull();
     } finally {
       context.db.close();
     }
@@ -235,6 +254,74 @@ describe("observations と保持期間", () => {
         internal_graphql_observations: 1,
         internal_graphql_observation_posts: 1,
       });
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("投稿の件数は本人の投稿だけを初出に数え、別の対象で見た投稿も初出とする", () => {
+    const context = createTestContext();
+    try {
+      const receiverId = addReceiver(context);
+      const [first, second] = ["first", "second"].map((handle) => addTarget(context, { handle }));
+      const record = (targetId: number) =>
+        context.observations.recordObservation(
+          {
+            receiverId,
+            targetId,
+            fetchedAt: "2026-09-03T00:00:00.000Z",
+            completedAt: "2026-09-03T00:00:00.100Z",
+            queryId: "q",
+            endpoint: "e",
+            variablesJson: "{}",
+            featuresJson: "{}",
+            transactionId: null,
+            responseStatus: 200,
+            responseText: null,
+            rateLimitLimit: null,
+            rateLimitRemaining: null,
+            rateLimitResetAt: null,
+            error: null,
+            parseError: null,
+          },
+          [
+            { postId: "own", isTargetAuthor: 1 },
+            { postId: "other", isTargetAuthor: 0 },
+          ].map((post) => ({
+            ...post,
+            createdAt: null,
+            authorUserId: null,
+            authorHandle: null,
+            typesJson: "[]",
+            referencedPostIdsJson: "[]",
+            referencedAuthorHandle: null,
+            mediaTypesJson: null,
+            rawResultJson: "{}",
+          })),
+        );
+
+      const seenFirstTime = {
+        postCount: 2,
+        targetPostCount: 1,
+        newPostCount: 1,
+        targetPosts: [{ postId: "own", isNew: true }],
+      };
+      expect(record(first!)).toMatchObject(seenFirstTime);
+      expect(record(second!)).toMatchObject(seenFirstTime);
+      expect(record(first!)).toMatchObject({ newPostCount: 0 });
+      expect(
+        context.observations
+          .listRecent(10)
+          .map(({ postCount, targetPostCount, newPostCount }) => [
+            postCount,
+            targetPostCount,
+            newPostCount,
+          ]),
+      ).toEqual([
+        [2, 1, 0],
+        [2, 1, 1],
+        [2, 1, 1],
+      ]);
     } finally {
       context.db.close();
     }

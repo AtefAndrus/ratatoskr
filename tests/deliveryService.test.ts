@@ -3,7 +3,13 @@ import { describe, expect, test } from "bun:test";
 import { DeliveryService } from "../src/services/deliveryService";
 import { metrics } from "../src/utils/metrics";
 import { xSnowflakeTimestampMs } from "../src/x/snowflake";
-import { addTarget, createRecordingSender, createTestContext } from "./helpers/database";
+import {
+  addTarget,
+  createRecordingSender,
+  createTestContext,
+  postIdAt,
+  setRouteCreatedAt,
+} from "./helpers/database";
 
 describe("DeliveryService", () => {
   test("Web Push と内部 GraphQL で同じ投稿を検出しても一度だけ送る", async () => {
@@ -374,6 +380,38 @@ describe("DeliveryService", () => {
       });
 
       expect(sender.sent).toEqual(["c1:a1", "c2:a1", "c1:b2"]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("投稿時刻の無い投稿は ID から時刻を復元し、投稿先より古いか復元できなければ送らない", async () => {
+    const context = createTestContext();
+    try {
+      const targetId = addTarget(context, { handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      setRouteCreatedAt(context, targetId, "2026-09-03T00:00:00.000Z");
+      const sender = createRecordingSender();
+      const service = new DeliveryService(context.routes, context.deliveries, sender);
+      const before = postIdAt("2026-09-02T00:00:00.000Z");
+      const after = postIdAt("2026-09-04T00:00:00.000Z");
+
+      const result = await service.deliverBatch(
+        [before, after, "unknown"].map((postId) => ({
+          source: "internal_graphql" as const,
+          sourceRecordId: 1,
+          targetId,
+          postId,
+          postUrl: `https://x.com/example/status/${postId}`,
+          createdAt: null,
+          kinds: ["posts"] as const,
+          mediaTypes: [],
+        })),
+        "2026-09-05T00:00:00.000Z",
+      );
+
+      expect(result).toEqual({ sent: 1, failed: 0, skipped: 0, filtered: 2 });
+      expect(sender.sent).toEqual([`c:https://x.com/example/status/${after}`]);
     } finally {
       context.db.close();
     }

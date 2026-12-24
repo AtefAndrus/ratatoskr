@@ -48,6 +48,15 @@ test("補完の既知境界は、受信アカウントをまたいで最も古�
     observe(context, {
       receiverId: first,
       targetId: target,
+      fetchedAt: "2026-09-30T00:00:00.000Z",
+    });
+    const other = addTarget(context, { handle: "other" });
+    for (const fetchedAt of ["2026-10-01T06:00:00.000Z", "2026-10-06T06:00:00.000Z"]) {
+      observe(context, { receiverId: first, targetId: other, fetchedAt });
+    }
+    observe(context, {
+      receiverId: first,
+      targetId: target,
       fetchedAt: "2026-10-01T12:00:00.000Z",
       parseError: "unexpected shape",
     });

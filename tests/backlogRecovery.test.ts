@@ -142,6 +142,41 @@ describe("停止中投稿の補完", () => {
     }
   });
 
+  test("補完が終わった後の通常取得では、補完を始め直さない", async () => {
+    const context = createTestContext();
+    try {
+      const receiverId = addReceiver(context);
+      const targetId = addTarget(context, { userId: "42", handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      const controller = new AbortController();
+      const requests: Array<string | null> = [];
+      const collector = new InternalPollCollector({
+        receiverId,
+        receiverLabel: "receiver-a",
+        client: {
+          async fetchUserTweetsAndReplies(_target, cursor) {
+            requests.push(cursor ?? null);
+            if (requests.length === 4) controller.abort();
+            return page([], cursor === undefined ? "cursor-1" : null, [], 499);
+          },
+        },
+        targets: context.targets,
+        observations: context.observations,
+        backlog: context.backlog,
+        delivery: null,
+        selectTargets: (targets) => targets,
+        scheduler: fastScheduler(),
+      });
+
+      await collector.run(controller.signal);
+
+      expect(requests).toEqual([null, "cursor-1", null, null]);
+      expect(context.backlog.get(targetId)).toMatchObject({ state: "complete", pagesFetched: 1 });
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("保存したカーソルから再開し、固定投稿を除く通常エントリの重なりで完了する", () => {
     const context = createTestContext();
     try {
@@ -180,16 +215,24 @@ describe("停止中投稿の補完", () => {
         "2026-09-03T00:01:04.000Z",
       );
       expect(resumed?.nextCursor).toBe("cursor-1");
-      context.backlog.savePage({
-        targetId,
-        receiverId: receiverB,
-        requestedCursor: "cursor-1",
-        bottomCursor: "cursor-2",
-        regularPostIds: ["known-1", "known-2", "known-3"],
-        unpinnedPostTimesMs: [null],
-        hasUnknownEntries: false,
-        now: "2026-09-03T00:00:05.000Z",
-      });
+      const savePage = (
+        requestedCursor: string,
+        bottomCursor: string,
+        regularPostIds: string[],
+      ): void =>
+        context.backlog.savePage({
+          targetId,
+          receiverId: receiverB,
+          requestedCursor,
+          bottomCursor,
+          regularPostIds,
+          unpinnedPostTimesMs: [null],
+          hasUnknownEntries: false,
+          now: "2026-09-03T00:00:05.000Z",
+        });
+      savePage("cursor-1", "cursor-2", ["new", "known-1", "known-2"]);
+      expect(context.backlog.get(targetId)?.state).toBe("pending");
+      savePage("cursor-2", "cursor-3", ["known-1", "known-2", "known-3"]);
       expect(context.backlog.get(targetId)).toMatchObject({
         state: "complete",
         lastStopReason: "known_posts_overlap",
@@ -311,6 +354,7 @@ describe("停止中投稿の補完", () => {
         notBefore: "2026-09-03T12:00:00.000Z",
         knownPostIds: ["boundary-1", "boundary-2", "boundary-3"],
         pagesFetched: 1,
+        seenCursors: ["second-cursor"],
         lastStopReason: "known_posts_overlap",
       });
       expect(sender.sent.filter((value) => value.startsWith("new-channel:"))).toEqual([
@@ -470,6 +514,8 @@ describe("停止中投稿の補完", () => {
           "2026-09-03T00:02:01.000Z",
         ),
       ).toMatchObject({ leaseReceiverId: receiverB });
+      context.backlog.stop(targetId, receiverA, "HTTP 500", "2026-09-03T00:01:01.000Z");
+      expect(context.backlog.get(targetId)?.leaseReceiverId).toBe(receiverB);
       context.backlog.savePage({
         targetId,
         receiverId: receiverA,
@@ -695,6 +741,7 @@ describe("停止中投稿の補完", () => {
 
       await collector.run(controller.signal);
 
+      expect(collector.snapshot().lastError).toBe("backfill-unreadable");
       expect(requests).toEqual([null, null, null, "cursor-1", null, "cursor-1"]);
       expect(progressBefore).toEqual([
         [null, null],
@@ -944,11 +991,29 @@ describe("永続送信キュー", () => {
     }
   });
 
+  test("入れた順によらず、投稿時刻の古い行から送る", async () => {
+    const context = createTestContext();
+    try {
+      const targetId = addTarget(context, { handle: "example" });
+      const { route } = context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      enqueue(context, targetId, route.id, "2", "2026-09-03T02:00:00.000Z");
+      enqueue(context, targetId, route.id, "1", "2026-09-03T01:00:00.000Z");
+      const sender = createRecordingSender();
+
+      await new DeliveryService(context.routes, context.deliveries, sender).drain();
+
+      expect(sender.sent.map((value) => value.split("/").at(-1))).toEqual(["1", "2"]);
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("送信失敗を永続化して次回に再試行する", async () => {
     const context = createTestContext();
     try {
       const targetId = addTarget(context, { handle: "example" });
       context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       let fail = true;
       const service = new DeliveryService(context.routes, context.deliveries, {
         async sendPostUrl() {
@@ -962,15 +1027,27 @@ describe("永続送信キュー", () => {
         targetId,
         postId: "1",
         postUrl: "https://x.com/example/status/1",
-        createdAt: new Date().toISOString(),
+        createdAt: "2026-09-02T00:00:00.000Z",
         kinds: ["posts"] as const,
         mediaTypes: [],
       };
       expect(await service.deliver(deliverable)).toMatchObject({ failed: 1 });
       expect(context.deliveries.queueCounts().failed).toBe(1);
+      expect(context.deliveries.listQueueByPostIds(["1"])).toMatchObject([
+        {
+          state: "failed",
+          attemptCount: 1,
+          lastAttemptedAt: expect.any(String),
+          lastError: "Discord down",
+          postCreatedAt: "2026-09-02T00:00:00.000Z",
+        },
+      ]);
       fail = false;
       await service.drain();
       expect(context.deliveries.queueCounts()).toEqual({ pending: 0, sending: 0, failed: 0 });
+      expect(context.deliveries.listQueueByPostIds(["1"])).toMatchObject([
+        { state: "sent", attemptCount: 2, lastError: null },
+      ]);
       expect(context.deliveries.listRecent(10).map((entry) => entry.status)).toEqual([
         "sent",
         "failed",
