@@ -1,9 +1,12 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { lstatSync, mkdtempSync, readFileSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { upsertEnvValue } from "../src/utils/envFile";
+
+// 子プロセスの Bun の起動は、混んだ計算機では既定の 5 秒に収まらないことがある
+setDefaultTimeout(30_000);
 
 describe("upsertEnvValue", () => {
   test("既存行を残したまま変数を追加・更新し、権限 0600 で保存する", async () => {
@@ -67,5 +70,14 @@ describe("upsertEnvValue", () => {
       );
     }
     expect(readFileSync(file, "utf8")).toBe("VALUE=before\n");
+  });
+
+  test("既存のファイルを読めなければ、書き換えずに例外にする", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "ratatoskr-env-")), ".env.local");
+    // 読み取りの権限を外す方法では、root で動かすと読めてしまう
+    symlinkSync(file, file);
+
+    await expect(upsertEnvValue(file, "VALUE", "after")).rejects.toThrow("ELOOP");
+    expect(lstatSync(file).isSymbolicLink()).toBe(true);
   });
 });

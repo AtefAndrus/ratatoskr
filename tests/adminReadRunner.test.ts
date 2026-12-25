@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,9 @@ import { ProcessRunRepository } from "../src/db/repositories/processRuns";
 import { TargetRepository } from "../src/db/repositories/targets";
 import { createChildProcessAdminReader } from "../src/http/adminReadRunner";
 import { logger } from "../src/utils/logger";
+
+// 子プロセスの起動は、混んだ計算機では既定の 5 秒に収まらないことがある
+setDefaultTimeout(30_000);
 
 async function withDatabase(run: () => Promise<void>): Promise<void> {
   const directory = mkdtempSync(join(tmpdir(), "ratatoskr-admin-read-"));
@@ -103,49 +106,64 @@ describe("child process admin reader", () => {
     expect(await new Response(result.body).text()).toBe('  ["日本語" ]\n');
   });
 
-  test("期限を超えた子プロセスを SIGKILL で終了させて 504 を返す", async () => {
+  test("期限を超えた子プロセスを SIGKILL で終了させて 504 を返し、次の要求を受け付ける", async () => {
     const directory = mkdtempSync(join(tmpdir(), "ratatoskr-admin-deadline-"));
     const pidPath = join(directory, "pid");
-    const finishedPath = join(directory, "finished");
     const read = createChildProcessAdminReader({
       command: [
         process.execPath,
         "-e",
         `
+        process.on("SIGTERM", () => {});
         await Bun.stdin.text();
-        await Bun.write(${JSON.stringify(pidPath)}, String(process.pid));
         await Bun.write(Bun.stdout, "200\\n{}");
-        await Bun.sleep(6000);
-        await Bun.write(${JSON.stringify(finishedPath)}, "finished");
+        await Bun.write(${JSON.stringify(pidPath)}, String(process.pid));
+        await Bun.sleep(60_000);
       `,
       ],
-      // 子プロセスの起動と pid の書き込みが負荷の高い環境でも間に合うよう、期限に余裕を持たせる
-      deadlineMs: 2_000,
     });
-    const startedAt = performance.now();
+    // 本物の期限を待つと遅く、短い期限では子プロセスの起動が間に合わないことがあるので、起動を見てから期限を来させる
+    let deadlineMs: number | undefined;
+    let expire: (() => void) | undefined;
+    const timer = spyOn(globalThis, "setTimeout").mockImplementationOnce(((
+      callback: () => void,
+      ms: number,
+    ) => {
+      expire = callback;
+      deadlineMs = ms;
+      return 0;
+    }) as unknown as typeof setTimeout);
+    let pending: ReturnType<typeof read> | undefined;
     try {
-      const result = await read({ op: "targets" });
-      expect(result.status).toBe(504);
-      expect(performance.now() - startedAt).toBeLessThan(4_000);
-      expect(existsSync(finishedPath)).toBe(false);
-      const pid = Number(readFileSync(pidPath, "utf8"));
+      pending = read({ op: "targets" });
+      timer.mockRestore();
+      let pid = 0;
+      let ended = false;
+      void pending.then(() => (ended = true));
+      while (pid === 0 && !ended) {
+        await Bun.sleep(1);
+        if (existsSync(pidPath)) pid = Number(readFileSync(pidPath, "utf8"));
+      }
+      expire?.();
+      expect((await pending).status).toBe(504);
+      expect(deadlineMs).toBe(20_000);
       expect(() => process.kill(pid, 0)).toThrow();
       const next = createChildProcessAdminReader({
         command: [process.execPath, "-e", 'console.log("200\\n{}")'],
       });
       expect((await next({ op: "targets" })).status).toBe(200);
     } finally {
+      timer.mockRestore();
+      // 途中で失敗しても、子プロセスを残して後続のテストを 503 にしない
+      expire?.();
+      await pending;
       rmSync(directory, { recursive: true, force: true });
     }
   });
 
   test("同時に来た 2 件目は待たずに 503 と Retry-After を返す", async () => {
     const read = createChildProcessAdminReader({
-      command: [
-        process.execPath,
-        "-e",
-        'await Bun.stdin.text(); await Bun.sleep(200); console.log("200\\n{}")',
-      ],
+      command: [process.execPath, "-e", 'await Bun.stdin.text(); console.log("200\\n{}")'],
     });
     const first = read({ op: "targets" });
     try {

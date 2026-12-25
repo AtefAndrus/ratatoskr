@@ -36,6 +36,14 @@ interface CommandInput {
   failures?: Record<string, number>;
 }
 
+interface AutocompleteInput {
+  commandName?: string;
+  guildId?: string | null;
+  /** 入力中のオプションの名前。 */
+  option?: string;
+  value?: string;
+}
+
 /**
  * 応答の呼び出しを順に記録し、deferred と replied を discord.js と同じ時点で変える。
  * 前の応答が終わる前の呼び出しと、discord.js が受け付けない順序の呼び出しは例外にする。
@@ -120,6 +128,7 @@ async function withHandler(
   run: (tools: {
     context: TestContext;
     execute: (input: CommandInput) => Promise<Call[]>;
+    complete: (input?: AutocompleteInput) => Promise<unknown[]>;
   }) => Promise<void>,
   configureTarget?: () => Promise<never>,
 ): Promise<void> {
@@ -153,6 +162,21 @@ async function withHandler(
         expect(isIdle()).toBe(true);
         return calls;
       },
+      complete: async (input = {}) => {
+        const responses: unknown[] = [];
+        await handler({
+          commandName: input.commandName ?? "watch",
+          guildId: input.guildId === undefined ? "g1" : input.guildId,
+          isAutocomplete: () => true,
+          options: {
+            getFocused: () => ({ name: input.option ?? "account", value: input.value ?? "" }),
+          },
+          respond: async (choices: unknown) => {
+            responses.push(choices);
+          },
+        } as unknown as Interaction);
+        return responses;
+      },
     });
   } finally {
     metrics.reset();
@@ -172,6 +196,51 @@ describe("watch コマンドの autocomplete", () => {
       { name: "@usao926 (USAO@山奥)", value: "user:1" },
       { name: "@usao926 [2] (USAO@山奥)", value: "user:2" },
     ]);
+  });
+
+  test("候補の表示名は、Discord が受け付ける 100 文字までに切る", () => {
+    const [choice] = watchAutocompleteChoices([
+      { userId: "1", handle: "example", displayName: "a".repeat(200), sharesHandle: false },
+    ]);
+    expect(choice?.name).toBe(`@example (${"a".repeat(90)}`);
+  });
+
+  test("account の入力に合う、実行したサーバーの監視対象を返す", async () => {
+    await withHandler(async ({ context, complete }) => {
+      for (const [handle, guildId] of [
+        ["example", "g1"],
+        ["unrelated", "g1"],
+        ["example_other", "g2"],
+      ] as const) {
+        const targetId = addTarget(context, { userId: `id-${handle}`, handle });
+        context.routes.add({ targetId, guildId, channelId: "c1" });
+      }
+
+      expect(await complete({ value: "exam" })).toEqual([
+        [{ name: "@example (example)", value: "user:id-example" }],
+      ]);
+    });
+  });
+
+  test("サーバーの外と、account でないオプションには候補を出さず、別のコマンドには応答しない", async () => {
+    await withHandler(async ({ context, complete }) => {
+      context.routes.add({ targetId: addTarget(context), guildId: "g1", channelId: "c1" });
+
+      expect(await complete({ guildId: null })).toEqual([[]]);
+      expect(await complete({ option: "domain" })).toEqual([[]]);
+      expect(await complete({ commandName: "other" })).toEqual([]);
+    });
+  });
+
+  test("候補を調べられなければ、候補なしで応答する", async () => {
+    await withHandler(async ({ context, complete }) => {
+      context.db.run("DROP TABLE routes");
+
+      expect(await complete()).toEqual([[]]);
+      expect(getRecentLogs({ level: "warn" })).toEqual([
+        expect.stringContaining("Autocomplete failed"),
+      ]);
+    });
   });
 });
 

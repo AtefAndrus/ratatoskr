@@ -19,14 +19,40 @@ describe("loadConfig", () => {
     });
   });
 
-  test("監査用の保持日数は 1 日以上の整数で通常の保持日数と独立している", () => {
+  test("3 つの保持日数は 1 日以上の整数で、互いに独立している", () => {
     const env = { DISCORD_TOKEN: "t", DISCORD_APPLICATION_ID: "a" };
-    expect(loadConfig({ ...env, AUDIT_RETENTION_DAYS: "1" }).auditRetentionDays).toBe(1);
-    for (const value of ["0", "-1", "1.5", "invalid"]) {
-      expect(() => loadConfig({ ...env, AUDIT_RETENTION_DAYS: value })).toThrow(
-        /"auditRetentionDays"/,
-      );
+    const defaults = { rawRetentionDays: 1, retentionDays: 30, auditRetentionDays: 120 };
+    for (const [name, key] of [
+      ["RAW_RETENTION_DAYS", "rawRetentionDays"],
+      ["RETENTION_DAYS", "retentionDays"],
+      ["AUDIT_RETENTION_DAYS", "auditRetentionDays"],
+    ] as const) {
+      expect(loadConfig({ ...env, [name]: "2" })).toMatchObject({ ...defaults, [key]: 2 });
+      expect(loadConfig({ ...env, [name]: "1" })[key]).toBe(1);
+      for (const value of ["0", "-1", "1.5", "invalid"]) {
+        expect(() => loadConfig({ ...env, [name]: value })).toThrow(`"${key}"`);
+      }
     }
+  });
+
+  test("真偽値は true、1、yes、on を真、false、0、no、off を偽とし、大文字と前後の空白を問わない", () => {
+    const env = { DISCORD_TOKEN: "t", DISCORD_APPLICATION_ID: "a" };
+    for (const [enabled, values] of [
+      [true, ["true", "1", "yes", "on", " TRUE "]],
+      [false, ["false", "0", "no", "off", " FALSE "]],
+    ] as const) {
+      for (const value of values) {
+        expect(loadConfig({ ...env, INTERNAL_POLL_ENABLED: value }).internalPollEnabled).toBe(
+          enabled,
+        );
+      }
+    }
+  });
+
+  test("通知先のチャンネルは値をそのまま使い、空文字なら未設定にする", () => {
+    const env = { DISCORD_TOKEN: "t", DISCORD_APPLICATION_ID: "a" };
+    expect(loadConfig({ ...env, ADMIN_ALERT_CHANNEL_ID: "9" }).adminAlertChannelId).toBe("9");
+    expect(loadConfig({ ...env, ADMIN_ALERT_CHANNEL_ID: "" }).adminAlertChannelId).toBeUndefined();
   });
 
   test("真偽値と数値の文字列を解釈する", () => {

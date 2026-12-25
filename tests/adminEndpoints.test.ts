@@ -45,6 +45,20 @@ async function signedRequest(url: string, method = "GET", secret = SECRET): Prom
   });
 }
 
+/** /admin/logs の応答から、時刻と重さを除いた本文を行ごとに返す。 */
+async function readLogs(query: string): Promise<string[]> {
+  const router = createAdminRouter({
+    adminApiSecret: SECRET,
+    read: async () => ({ status: 200, body: "{}", headers: {} }),
+    receiverStatuses: () => [],
+  });
+  const response = await router(await signedRequest(`http://localhost:3000/admin/logs?${query}`));
+  expect(response.status).toBe(200);
+  return [...(await response.text()).matchAll(/^\[.*?\] \[.*?\] (.*)$/gm)].map(
+    (match) => match[1]!,
+  );
+}
+
 const AUDIT_LISTS = [
   {
     op: "observations",
@@ -289,6 +303,74 @@ describe("admin endpoints", () => {
       expect(await level.json()).toEqual({ error: "Invalid level" });
     }
     expect(requests).toHaveLength(3);
+  });
+
+  test("logs の level は、その重さ以上のログを残す", async () => {
+    clearRecentLogs();
+    logger.info("info line");
+    logger.warn("warn line");
+    logger.error("error line");
+
+    expect(await readLogs("level=warn")).toEqual(["warn line", "error line"]);
+    expect(await readLogs("level=error")).toEqual(["error line"]);
+  });
+
+  test("logs の lines は、新しい側からその行数だけを返す", async () => {
+    clearRecentLogs();
+    for (const line of ["first", "second", "third"]) logger.info(line);
+
+    expect(await readLogs("lines=2")).toEqual(["second", "third"]);
+  });
+
+  test("logs の since は、その時刻より前のログを除く", async () => {
+    clearRecentLogs();
+    logger.info("line");
+
+    expect(await readLogs("since=2000-01-01T00:00:00Z")).toEqual(["line"]);
+    expect(await readLogs("since=2999-01-01T00:00:00Z")).toEqual([]);
+  });
+
+  test("logs の lines と since は、範囲の外と読めない値を 400 にする", async () => {
+    const router = createAdminRouter({
+      adminApiSecret: SECRET,
+      read: async () => ({ status: 200, body: "{}", headers: {} }),
+      receiverStatuses: () => [],
+    });
+    for (const [query, error] of [
+      ["lines=0", "Invalid lines"],
+      ["lines=5001", "Invalid lines"],
+      ["lines=1.5", "Invalid lines"],
+      ["lines=invalid", "Invalid lines"],
+      ["since=invalid", "Invalid since"],
+    ] as const) {
+      const response = await router(
+        await signedRequest(`http://localhost:3000/admin/logs?${query}`),
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+    }
+    expect(
+      (await router(await signedRequest("http://localhost:3000/admin/logs?lines=5000"))).status,
+    ).toBe(200);
+  });
+
+  test("posts は limit を読み取りへ渡し、無効な limit を 400 にする", async () => {
+    const requests: AdminReadRequest[] = [];
+    const router = createAdminRouter({
+      adminApiSecret: SECRET,
+      read: async (request) => {
+        requests.push(request);
+        return { status: 200, body: "{}", headers: {} };
+      },
+      receiverStatuses: () => [],
+    });
+    const get = async (query: string) =>
+      await router(await signedRequest(`http://localhost:3000/admin/posts/1?${query}`));
+
+    expect((await get("limit=7")).status).toBe(200);
+    expect(requests).toEqual([{ op: "posts", postId: "1", limit: 7 }]);
+    expect((await get("limit=0")).status).toBe(400);
+    expect(requests).toHaveLength(1);
   });
 
   test("until の時差の + をクエリにそのまま書くと空白に復号されるが、+ に戻して同じ時刻として読む", async () => {
@@ -763,6 +845,42 @@ describe("admin endpoints", () => {
         },
       ]);
       expect(body.routes[1]?.queue).toEqual([]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("元投稿の ID で引いたとき、元投稿の URL を持たない投稿先の行も、同じリポストの ID から返す", () => {
+    const context = createTestContext();
+    try {
+      const targetId = addTarget(context);
+      const originalId = recentPostId(-60_000);
+      const repostId = recentPostId();
+      for (const [channelId, postUrl] of [
+        ["c1", `https://x.com/author/status/${originalId}`],
+        ["c2", `https://x.com/example/status/${repostId}`],
+      ] as const) {
+        enqueueDelivery(context, {
+          targetId,
+          routeId: context.routes.add({ targetId, guildId: "g", channelId }).route.id,
+          postId: repostId,
+          postUrl,
+          kindsJson: '["reposts"]',
+          postCreatedAt: "2026-10-17T00:00:00.000Z",
+          source: "internal_graphql",
+          sourceRecordId: 1,
+          queuedAt: "2026-10-17T00:00:01.000Z",
+        });
+      }
+
+      const result = executeAdminRead(context, { op: "posts", postId: originalId, limit: 10 });
+      const body = JSON.parse(result.body) as {
+        routes: Array<{ channelId: string; queue: unknown[] }>;
+      };
+      expect(body.routes.map((route) => [route.channelId, route.queue.length])).toEqual([
+        ["c1", 1],
+        ["c2", 1],
+      ]);
     } finally {
       context.db.close();
     }

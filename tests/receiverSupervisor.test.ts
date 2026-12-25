@@ -445,7 +445,10 @@ describe("受信アカウントの認証切れの通知", () => {
         expect(polls).toHaveLength(4);
         await advanceUntil(() => attempts.length > 1);
         expect(attempts[1]?.message).toContain("認証が切れている");
-        expect(attempts[1]!.atMs - attempts[0]!.atMs).toBeGreaterThanOrEqual(5 * 60_000);
+        const waitedMs = attempts[1]!.atMs - attempts[0]!.atMs;
+        expect(waitedMs).toBeGreaterThanOrEqual(5 * 60_000);
+        // 送り直すのは、5 分が過ぎた後の最初の取得のときである。
+        expect(waitedMs).toBeLessThan(11 * 60_000);
 
         respondWith(200);
         // 2 回目の取得が始まれば、1 回目の応答の処理は済んでいる。

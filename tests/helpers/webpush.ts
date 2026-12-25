@@ -1,4 +1,9 @@
-import { asArrayBuffer, concatenate, decodeBase64url } from "../../src/utils/base64url";
+import {
+  asArrayBuffer,
+  concatenate,
+  decodeBase64url,
+  encodeBase64url,
+} from "../../src/utils/base64url";
 import type { WebPushKeys } from "../../src/webpush/keys";
 
 const textEncoder = new TextEncoder();
@@ -23,6 +28,32 @@ export const RFC_8291_KEYS: WebPushKeys = {
 /** 同じテストベクトルの暗号文。 */
 export const RFC_8291_CIPHERTEXT =
   "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN";
+
+const DRAFT_04_PUBLIC_KEY =
+  "BCEkBjzL8Z3C-oi2Q7oE5t2Np-p7osjGLg93qUP0wvqRT21EEWyf0cQDQcakQMqz4hQKYOQ3il2nNZct4HgAUQU";
+const draft04PublicBytes = decodeBase64url(DRAFT_04_PUBLIC_KEY);
+/** draft-ietf-webpush-encryption-04 付録 A のテストベクトルの、受信側の鍵。 */
+export const DRAFT_04_KEYS: WebPushKeys = {
+  publicKey: DRAFT_04_PUBLIC_KEY,
+  authSecret: "R29vIGdvbyBnJyBqb29iIQ",
+  privateKeyJwk: {
+    kty: "EC",
+    crv: "P-256",
+    x: encodeBase64url(draft04PublicBytes.slice(1, 33)),
+    y: encodeBase64url(draft04PublicBytes.slice(33, 65)),
+    d: "9FWl15_QUQAWDaD3k3l50ZBZQJ4au27F1V4F0uLSD_M",
+    ext: true,
+    key_ops: ["deriveBits"],
+  },
+};
+
+/** 同じテストベクトルの、aesgcm の暗号文と、ヘッダーで渡す値。 */
+export const DRAFT_04_MESSAGE = {
+  ciphertext: "6nqAQUME8hNqw5J3kl8cpVVJylXKYqZOeseZG8UueKpA",
+  salt: "lngarbyKfMoi9Z75xYXmkg",
+  senderPublicKey:
+    "BNoRDbb84JGm8g5Z5CFxurSqsXWJ11ItfXEWYVLE85Y7CYkDjXsIEc4aqxYaQ1G8BqkXCJ6DPpDrWtdWj_mugHU",
+};
 
 /**
  * 受信側の鍵で復号できる aes128gcm ペイロードを組み立てる。

@@ -16,6 +16,13 @@ function sender(channel: unknown): DiscordChannelPostSender {
   return new DiscordChannelPostSender(client);
 }
 
+function discordError(code: number, httpStatus: number, message: string): DiscordAPIError {
+  return new DiscordAPIError({ message, code }, code, httpStatus, "GET", "/channels/c/messages/m", {
+    body: undefined,
+    files: undefined,
+  });
+}
+
 describe("DiscordChannelPostSender", () => {
   test("取得時にキャッシュを迂回して埋め込みと抑止を判定する", async () => {
     const fetches: unknown[] = [];
@@ -38,42 +45,45 @@ describe("DiscordChannelPostSender", () => {
     expect(fetches).toEqual([{ message: "m", force: true }]);
   });
 
-  test("見つからないメッセージを unavailable として返す", async () => {
-    const missing = new DiscordAPIError(
-      { message: "Unknown Message", code: 10008 },
-      10008,
-      404,
-      "GET",
-      "/channels/c/messages/m",
-      { body: undefined, files: undefined },
-    );
+  test("埋め込みの無いメッセージは、埋め込みなしと判定する", async () => {
     const postSender = sender({
-      messages: {
-        async fetch() {
-          throw missing;
-        },
-      },
+      messages: { fetch: async () => ({ embeds: [], flags: { has: () => false } }) },
     });
-    expect(await postSender.checkMessage("c", "m")).toEqual({ status: "unavailable" });
+    expect(await postSender.checkMessage("c", "m")).toEqual({
+      status: "found",
+      hasEmbeds: false,
+      suppressed: false,
+    });
   });
 
-  test("権限不足を unavailable として返す", async () => {
-    const forbidden = new DiscordAPIError(
-      { message: "Missing Permissions", code: 50013 },
-      50013,
-      403,
-      "GET",
-      "/channels/c/messages/m",
-      { body: undefined, files: undefined },
-    );
+  test("見つからないか権限が足りないメッセージを unavailable として返す", async () => {
+    for (const [code, httpStatus, message] of [
+      [10003, 404, "Unknown Channel"],
+      [10008, 404, "Unknown Message"],
+      [50001, 403, "Missing Access"],
+      [50013, 403, "Missing Permissions"],
+    ] as const) {
+      const postSender = sender({
+        messages: {
+          async fetch() {
+            throw discordError(code, httpStatus, message);
+          },
+        },
+      });
+      expect(await postSender.checkMessage("c", "m")).toEqual({ status: "unavailable" });
+    }
+  });
+
+  test("ほかの Discord のエラーは error として返す", async () => {
+    const error = discordError(0, 500, "Internal Server Error");
     const postSender = sender({
       messages: {
         async fetch() {
-          throw forbidden;
+          throw error;
         },
       },
     });
-    expect(await postSender.checkMessage("c", "m")).toEqual({ status: "unavailable" });
+    expect(await postSender.checkMessage("c", "m")).toEqual({ status: "error", error });
   });
 
   test("通信エラーは error として返す", async () => {
@@ -124,6 +134,14 @@ describe("DiscordChannelPostSender", () => {
     expect(new Set(nonces).size).toBe(3);
     expect(nonces.every((nonce) => nonce.length <= 25)).toBe(true);
     expect(sent.every((options) => options.enforceNonce)).toBe(true);
+  });
+
+  test("チャンネルが見つからないか送信できなければ、送らずに例外にする", async () => {
+    for (const channel of [null, { isSendable: () => false }]) {
+      await expect(sender(channel).sendPostUrl("c", "url", "1:1")).rejects.toThrow(
+        "Discord チャンネルへ送信できません: c",
+      );
+    }
   });
 
   test("送信先の Embed Links 権限を返す", async () => {
