@@ -321,7 +321,8 @@ afterAll(() => {
 });
 
 test("補完のモデルのすべての遷移が、実際のコードでも同じ結果になる", async () => {
-  const { paths } = await loadPaths();
+  // 通過済みの遷移を挟まないと道筋が増え、初期状態からの再生を繰り返す分だけ遅くなる。
+  const { paths } = await loadPaths(4);
   const context = createTestContext();
   const compared = new Set<Transition>();
   for (const path of paths) await replay(context, path, compared);

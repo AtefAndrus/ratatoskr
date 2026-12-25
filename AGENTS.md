@@ -14,7 +14,7 @@ bun run check        # format:check, lint, typecheck, test, lint:md をまとめ
 bun run format       # oxfmt (Markdown は対象外。markdownlint-cli2 が format:md で整形する)
 bun run lint:fix     # oxlint --type-aware --fix
 bun test             # bun:test
-bun run model:check  # formal/ の TLA+ モデルの検査と、コードとの照合 (Java 11 以降が要る。check には含まれない)
+bun run model:check  # formal/ の TLA+ モデルの検査と、コードとの照合 (Java 11 以降が要る。check には含まれない)。引数に Delivery か Backlog を渡すと、そのモデルだけ
 ```
 
 - 起動には `DISCORD_TOKEN` と `DISCORD_APPLICATION_ID` が要る。受信用 X アカウントは `bun run cli receiver:add <label>` で SQLite に入れる。
