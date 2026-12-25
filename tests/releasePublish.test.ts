@@ -103,6 +103,23 @@ describe.skipIf(!supportsNoLazyFetch)("release-publish.sh の sync_local", () =>
     }
   });
 
+  test("手元の設定に hook があれば、何も変えずに知らせる", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
+    try {
+      const release = prepareRelease(dir);
+      const marker = join(dir, "ran");
+      git(release.repo, ["config", "hook.planted.event", "reference-transaction"]);
+      git(release.repo, ["config", "hook.planted.command", `touch '${marker}'`]);
+      const before = stateOf(release.repo);
+
+      expect(await syncLocal(release)).toContain("設定に hook がある");
+      expect(existsSync(marker)).toBe(false);
+      expect(stateOf(release.repo)).toEqual(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("手元に基準のコミットが無ければ、何も変えずに揃え方を知らせる", async () => {
     const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
     try {
@@ -164,7 +181,7 @@ function prepareRelease(dir: string): Release {
 
 /** 手元のリポジトリを揃える間に git が実行しうるコマンドを設定に仕掛け、実行されたときに作られるファイルを返す。 */
 function plantCommands(dir: string, repo: string): string[] {
-  const names = ["hooks-path", "fsmonitor", "filter"];
+  const names = ["hooks-path", "fsmonitor", "filter", "pager"];
   const touch = (name: string): string => `touch '${join(dir, `ran-${name}`)}'`;
   const hooks = join(dir, "hooks");
   mkdirSync(hooks);
@@ -179,16 +196,11 @@ function plantCommands(dir: string, repo: string): string[] {
   git(repo, ["config", "core.fsmonitor", join(dir, "fsmonitor")]);
   git(repo, ["config", "filter.planted.clean", `${touch("filter")}; cat`]);
   writeFileSync(join(repo, ".git/info/attributes"), "package.json filter=planted\n");
-  for (const event of ["reference-transaction", "post-index-change"]) {
-    git(repo, ["config", `hook.on-${event}.event`, event]);
-    git(repo, ["config", `hook.on-${event}.command`, touch(event)]);
-    // 設定で足す hook は git 2.54 で入ったので、それより古い git では動かない
-    if (git(repo, ["hook", "list", event]).split("\n").includes(`on-${event}`)) names.push(event);
-  }
+  git(repo, ["config", "pager.update-ref", `${touch("pager")}; cat`]);
   return names.map((name) => join(dir, `ran-${name}`));
 }
 
-/** スクリプトの `sync_local` をそのまま動かし、標準エラーを返す。`guarded: false` では守りを外す。 */
+/** スクリプトの `sync_local` をそのまま動かし、表示した文を返す。`guarded: false` では守りを外す。 */
 async function syncLocal(
   { repo, work, base, commit }: Release,
   { guarded = true }: { guarded?: boolean } = {},
@@ -202,15 +214,22 @@ async function syncLocal(
       .replace(/local lg=\([^)]*\)/, 'local lg=(git -C "$repo_root")')
       .replace(" --no-refresh", "");
   }
-  const { stderr } = Bun.spawnSync(
+  // ページャーは端末でだけ動くので、端末につないで動かす
+  let output = "";
+  const child = Bun.spawn(
     ["bash", "-c", `set -euo pipefail\n${functions}\nsync_local "$1" "$2"`, "sync", commit, base],
     {
       env: { ...gitEnvironment(), repo_root: repo, work, tag: "v1.0.0" },
-      stdout: "ignore",
-      stderr: "pipe",
+      terminal: {
+        data: (_terminal, chunk) => {
+          output += new TextDecoder().decode(chunk);
+        },
+      },
     },
   );
-  return stderr.toString();
+  await child.exited;
+  child.terminal?.close();
+  return output;
 }
 
 function stateOf(repo: string): Record<string, string> {

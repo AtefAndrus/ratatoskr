@@ -77,13 +77,18 @@ sync_local() {
   # --no-lazy-fetch は、リポジトリの設定で origin を promisor remote にされたとき、欠けたオブジェクトを読む
   # merge-base や update-ref が遅延取得を起こし、remote の設定 (ext:: や uploadpack) のコマンドを実行するのを防ぐ。
   # これを知らない古い git ではここの git がすべて失敗し、ローカルへの反映を諦める警告だけが出る。
-  # core.hooksPath は、設定の hook.<名前>.command で足した hook を止めないので、ここの git が起こすイベントの hook を、
-  # イベントごとの hook.<イベント>.enabled で止める。
-  local lg=(git -C "$repo_root" --no-pager --no-replace-objects --no-lazy-fetch
-    -c core.hooksPath=/dev/null -c hook.reference-transaction.enabled=false -c hook.post-index-change.enabled=false
-    -c core.fsmonitor=false)
+  local lg=(git -C "$repo_root" --no-pager --no-replace-objects --no-lazy-fetch -c core.hooksPath=/dev/null -c core.fsmonitor=false)
   # mixed reset は作業ツリーに触れないので、準備したファイルや再実行までに加えた編集を失わない
   local recovery="main 上で git fetch --tags origin main && git reset refs/remotes/origin/main (作業ツリーは変わらず、stage だけが解除される)"
+  # core.hooksPath は、設定の hook.<名前>.command で足した hook を止めない。hook.<イベント>.enabled=false で止めないのは、
+  # 利用者が ~/.gitconfig に置いた hook まで止めるため。
+  local configured_hooks
+  configured_hooks=$("${lg[@]}" config --show-scope --name-only --get-regexp '^hook\.' || true)
+  if grep -qE '^(local|worktree)[[:space:]]' <<<"$configured_hooks"; then
+    echo "release-publish: リポジトリの設定に hook があるので、ローカルへ反映しない。設定を確認し、$recovery で揃える。" >&2
+    return 0
+  fi
+
   # git fetch を使わないのは、取得先の書き換え、bundle、サブモジュール、自動の gc など、設定のコマンドを実行する経路が多く、
   # 塞ぎ切ったと確認できないため。渡す pack は base より後だけなので、base が手元に無ければ反映しない。
   if ! "${lg[@]}" cat-file -e "$base^{commit}" ||
