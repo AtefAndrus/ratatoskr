@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.10.0] - 2026-12-25
+
+
+### Added
+
+- 動いたまま取得が途切れた間の投稿を、回復した後に補完する (#149)
+
+
+### Documentation
+
+- 補完で投稿が抜ける条件と、絞り込みを変えたときの動作を書き足す (#147)
+
+
+### Fixed
+
+- 別の接続の書き込みと重なっても、キューへの投入と取得を失敗させない (#138)
+- 補完の途中で止まった後の投稿の取りこぼしを直す (#140)
+- 送り直した投稿が Discord に二重に届くことを減らす (#141)
+- リリースの後処理で、手元の設定に仕掛けたコマンドを実行しない (#148)
+
+
+### Refactoring
+
+- 何もしていないチャンネルの重複除去を外す (#139)
+
+
+### Testing
+
+- 送信キューのモデル検査と、コードとの照合を足す (#137)
+- 壊しても気付けなかった中継の動作のテストを足す (#144)
+- 接続、設定、管理 API のテストを足し、待ち時間を減らす (#146)
+
+
 ## [0.9.2] - 2026-12-22
 
 
@@ -407,6 +440,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.10.0]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/AtefAndrus/ratatoskr/compare/v0.8.10...v0.9.0
