@@ -118,18 +118,22 @@ check() {
   fi
 }
 
+kind_of() { if [ "$1" = conform ]; then echo conform; else echo tlc; fi; }
+
 # CI は matrix の引数に当たる検査だけを実行するので、足し忘れると検査されないまま成功する。
 matrix=$(sed -n 's/^ *check: \[\(.*\)\]$/, \1,/p' .github/workflows/ci.yml)
+while read -r spec _ expected; do
+  [ -n "$spec" ] || continue
+  case $matrix in
+    *", $spec,"* | *", $spec $(kind_of "$expected"),"*) ;;
+    *) echo "$spec $(kind_of "$expected") が .github/workflows/ci.yml の matrix に無い" >&2; exit 1 ;;
+  esac
+done <<<"$expectations"
 
 pids=()
 while read -r spec overrides expected; do
   [ -n "$spec" ] || continue
-  kind=tlc
-  [ "$expected" != conform ] || kind=conform
-  case $matrix in
-    *", $spec,"* | *", $spec $kind,"*) ;;
-    *) echo "$spec $kind が .github/workflows/ci.yml の matrix に無い" >&2; exit 1 ;;
-  esac
+  kind=$(kind_of "$expected")
   [ "$spec $kind" = "${1:-$spec} ${2:-$kind}" ] || continue
   while [ "$(jobs -rp | wc -l)" -ge 4 ]; do sleep 0.1; done
   (check "$spec" "$overrides" "$expected") >"$work/${#pids[@]}.result" 2>&1 &
