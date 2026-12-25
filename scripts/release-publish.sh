@@ -77,11 +77,25 @@ sync_local() {
   # --no-lazy-fetch は、リポジトリの設定で origin を promisor remote にされたとき、欠けたオブジェクトを読む
   # merge-base や update-ref が遅延取得を起こし、remote の設定 (ext:: や uploadpack) のコマンドを実行するのを防ぐ。
   # これを知らない古い git ではここの git がすべて失敗し、ローカルへの反映を諦める警告だけが出る。
-  local lg=(git -C "$repo_root" --no-replace-objects --no-lazy-fetch -c core.hooksPath=/dev/null -c core.fsmonitor=false)
-  g update-ref refs/release/commit "$commit"
+  local lg=(git -C "$repo_root" --no-pager --no-replace-objects --no-lazy-fetch -c core.hooksPath=/dev/null -c core.fsmonitor=false)
   # mixed reset は作業ツリーに触れないので、準備したファイルや再実行までに加えた編集を失わない
   local recovery="main 上で git fetch --tags origin main && git reset refs/remotes/origin/main (作業ツリーは変わらず、stage だけが解除される)"
-  if ! "${lg[@]}" fetch --quiet --no-tags "$work" refs/release/commit; then
+  # core.hooksPath は、設定の hook.<名前>.command で足した hook を止めない。hook.<イベント>.enabled=false で止めないのは、
+  # 利用者が ~/.gitconfig に置いた hook まで止めるため。filter の clean は、reset に --no-refresh を付けても、
+  # git が index を書き出すときに、更新時刻が index より新しいファイルを比べるために動く。
+  # lfs.extension は、~/.gitconfig にある Git LFS の filter が、リポジトリの設定からも読んで実行する。
+  local commands
+  commands=$("${lg[@]}" config --show-scope --name-only --get-regexp '^(hook|filter|lfs\.extension)\.' || true)
+  commands=$(awk -F '\t' '$1 == "local" || $1 == "worktree" { printf " %s", $2 }' <<<"$commands")
+  if [ -n "$commands" ]; then
+    echo "release-publish: リポジトリの設定にコマンドを実行するもの (${commands# }) があるので、ローカルへ反映しない。揃える git でも動くので、先に設定を確認し、問題が無ければ $recovery で揃える。" >&2
+    return 0
+  fi
+
+  # git fetch を使わないのは、取得先の書き換え、bundle、サブモジュール、自動の gc など、設定のコマンドを実行する経路が多く、
+  # 塞ぎ切ったと確認できないため。渡す pack は base より後だけなので、base が手元に無ければ反映しない。
+  if ! "${lg[@]}" cat-file -e "$base^{commit}" ||
+    ! printf '%s\n^%s\n' "$commit" "$base" | g pack-objects --quiet --revs --stdout | "${lg[@]}" unpack-objects -q; then
     echo "release-publish: ローカルへの反映に失敗した。$recovery で揃える。" >&2
     return 0
   fi

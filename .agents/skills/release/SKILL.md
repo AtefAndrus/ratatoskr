@@ -81,15 +81,17 @@ main の ruleset は必須ステータスチェックを課すが Admin ロー�
 - push が反映されなかったと表示された場合、作業中のリポジトリは変わっていない。表示された原因を解消し、同じコマンドを再実行する。
 - push は済んだが Release の作成に失敗した場合、同じコマンドを再実行する。GitHub に `v<version>` のタグがあり、そのコミットの `package.json` が `<version>` なら、push を省いて Release の作成だけを行う。
 - push 後の GitHub が想定と違うと表示された場合は、再実行せずにユーザーに報告する。
-- ローカルへの反映や index の同期に失敗したという警告だけが出た場合、リリースは完了している。警告に表示されたコマンドで揃える。どれも作業ツリーを変えないので、再実行までに加えた編集は残る。
+- ローカルへの反映や index の同期に失敗したという警告だけが出た場合、リリースは完了している。警告に表示されたコマンドで揃えられる。どれも作業ツリーを変えないので、再実行までに加えた編集は残る。
+  表示されたコマンドは、リポジトリの設定 (hook、filter、fsmonitor、取得先など) と `.git/hooks` にあるコマンドを実行しうる。エージェントは実行せず、警告をユーザーに見せ、設定と hook を確認したうえで実行してもらう。
 - push は済んだが GitHub Release の作成で gh が失敗を返した場合も、同じコマンドを再実行する。Release が既に公開されていれば、作り直さずにその URL を表示する。同じタグの下書きがある場合は、デプロイが走らないまま完了扱いにしないよう停止するので、下書きをユーザーに見せて公開か削除かを決めてもらう。
 
 ## Step 4: Verify
 
 1. スクリプトが最後に出力した Release の URL を開ける: `gh release view v<version>`
 2. イメージ公開の workflow が成功し、GHCR に `v<version>` のタグがある。
-   リリースコミットの Release の実行を `gh run list --workflow publish-image.yml --event release --commit "$(git rev-parse "v<version>^{commit}")" --json databaseId,status,conclusion` で探し、`gh run watch <databaseId> --exit-status` で終わるまで待つ。
+   リリースコミットの Release の実行を `sha=$(gh api repos/AtefAndrus/ratatoskr/commits/v<version> --jq .sha) && gh run list --workflow publish-image.yml --event release --commit "${sha:?}" --json databaseId,status,conclusion` で探し、`gh run watch <databaseId> --exit-status` で終わるまで待つ。
    `--event release` で絞るのは、同じコミットの手動実行 (コミットの SHA のタグだけを付ける) を取り違えないためである。
+   `--commit` に空の文字列を渡すと絞り込まれず、過去のリリースの実行が返る。
    公開直後は実行が一覧に出るまで数秒かかり、`-L 1` で最新の実行を見ると前回の成功を今回のものと取り違える。空の一覧はまだ始まっていないことを示し、成功を示さない。
    成功したら、タグの digest を読む。
 
