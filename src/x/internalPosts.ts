@@ -25,13 +25,13 @@ export interface InternalTimelinePost {
 export interface InternalTimelinePage {
   posts: InternalTimelinePost[];
   regularPostIds: string[];
-  /** 固定投稿を除くエントリごとの投稿 ID。会話のモジュールは、複数の投稿で 1 つのエントリになる。 */
-  entryPostIds: string[][];
   /**
    * 固定投稿以外の投稿枠の投稿 ID。本文ではなく entryId (`tweet-<id>`、`...-tweet-<id>`) から取る。
    * 本文から取ると、削除済みや閲覧不可の投稿の表し方が変わるたびに枠を数え落とし、補完を早く止めるため。
    */
   unpinnedPostIds: string[];
+  /** `unpinnedPostIds` をエントリごとに分けたもの。会話のモジュールは、複数の投稿で 1 つのエントリになる。 */
+  entryPostIds: string[][];
   /** 投稿枠ともカーソルとも投稿を持たないモジュールとも判別できないエントリや命令があった。 */
   hasUnknownEntries: boolean;
   bottomCursor: string | null;
@@ -67,8 +67,9 @@ export function extractTimelinePage(payload: unknown): InternalTimelinePage {
       results.push(...entryResults);
       if (pinned) continue;
       if (isRegularTimelineEntry(entry)) regularResults.push(...entryResults);
-      const postIds = entryResults.flatMap((raw) => classifyTweetResult(raw)?.postId ?? []);
-      if (postIds.length > 0) entryPostIds.push(postIds);
+      const entrySlots: EntrySlots = { postIds: new Set(), hasUnknown: false };
+      collectEntrySlots(entry, entrySlots);
+      if (entrySlots.postIds.size > 0) entryPostIds.push([...entrySlots.postIds]);
     }
   }
   const posts = new Map<string, InternalTimelinePost>();
@@ -84,8 +85,8 @@ export function extractTimelinePage(payload: unknown): InternalTimelinePage {
   return {
     posts: [...posts.values()],
     regularPostIds: [...regularPostIds],
-    entryPostIds,
     unpinnedPostIds: [...slots.postIds],
+    entryPostIds,
     hasUnknownEntries: slots.hasUnknown,
     bottomCursor: sawBottomCursor ? bottomCursor : null,
   };

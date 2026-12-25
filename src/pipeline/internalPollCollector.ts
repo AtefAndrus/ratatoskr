@@ -296,7 +296,7 @@ export class InternalPollCollector {
         {
           fetchedAt: result.fetchedAt,
           bottomCursor: result.bottomCursor,
-          reachesBackToMs: reachesBackTo(result.entryPostIds, own),
+          reachesBackToMs: reachesBackTo(result, own),
           ownRegularPostIds: result.regularPostIds.filter((postId) => own.has(postId)),
         },
         result.completedAt,
@@ -352,14 +352,17 @@ export class InternalPollCollector {
 /**
  * X は会話のモジュールを、その中の本人の最も新しい投稿の時刻の位置に並べる。モジュールには古い投稿も入るので、
  * エントリごとに最も新しい本人の投稿だけを見る。他人の投稿と固定投稿は、新しい側のページにも古いものが混ざりうるので見ない。
+ * 投稿者を読めない投稿 (削除済みなど) は本人のものとみなす。除くと、最も新しい投稿が読めないモジュールを古いとみなし、
+ * 途切れを見落とす。
  */
 function reachesBackTo(
-  entryPostIds: ReadonlyArray<readonly string[]>,
+  page: Pick<InternalTimelineFetchResult, "entryPostIds" | "posts">,
   own: ReadonlySet<string>,
 ): number | null {
-  const entryTimes = entryPostIds.flatMap((postIds) => {
+  const others = new Set(page.posts.map((post) => post.postId).filter((id) => !own.has(id)));
+  const entryTimes = page.entryPostIds.flatMap((postIds) => {
     const times = postIds
-      .filter((postId) => own.has(postId))
+      .filter((postId) => !others.has(postId))
       .flatMap((postId) => xSnowflakeTimestampMs(postId) ?? []);
     return times.length === 0 ? [] : [Math.max(...times)];
   });
@@ -418,10 +421,11 @@ export async function deliverNewInternalPosts(input: {
   return result;
 }
 
+/** X の投稿時刻は秒までなので、境界も秒に切り捨てる。切り捨てないと、境界と同じ秒の、境界より後の投稿を捨てる。 */
 function isOnOrAfter(value: string | null, boundary: string): boolean {
   if (value === null) return false;
   const valueMs = new Date(value).getTime();
-  const boundaryMs = new Date(boundary).getTime();
+  const boundaryMs = Math.floor(new Date(boundary).getTime() / 1000) * 1000;
   return Number.isFinite(valueMs) && Number.isFinite(boundaryMs) && valueMs >= boundaryMs;
 }
 

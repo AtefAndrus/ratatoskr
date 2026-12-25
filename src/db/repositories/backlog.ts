@@ -75,7 +75,7 @@ function classifyBacklogPage(progress: BacklogProgress, page: BacklogPage): stri
   }
   // 履歴の末尾で X は固定投稿だけのページと、数値を 1 ずつ変えた Bottom カーソルを返し続ける。
   // カーソルの一致では循環を検出できないため、ページの中身で終端を判定する。
-  // 判別できないエントリがあれば末尾とも古いとも決めない。停止中の投稿かもしれないため。
+  // 判別できないエントリがあれば末尾とも古いとも決めない。取得が途切れた間の投稿かもしれないため。
   if (!page.hasUnknownEntries) {
     if (page.unpinnedPostTimesMs.length === 0) return "timeline_exhausted";
     const notBeforeMs = new Date(progress.notBefore).getTime();

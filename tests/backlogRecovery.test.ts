@@ -4,7 +4,10 @@ import { describe, expect, test } from "bun:test";
 import { BACKLOG_PAGE_LIMIT } from "../src/db/repositories/backlog";
 import { applyMigrations } from "../src/db/schema";
 import { applyRetentionInChunks } from "../src/maintenance/retention";
-import { InternalPollCollector } from "../src/pipeline/internalPollCollector";
+import {
+  deliverNewInternalPosts,
+  InternalPollCollector,
+} from "../src/pipeline/internalPollCollector";
 import { DeliveryService } from "../src/services/deliveryService";
 import { AdaptivePollScheduler } from "../src/x/adaptivePollScheduler";
 import type { InternalTimelineFetchResult } from "../src/x/internalGraphql";
@@ -19,7 +22,7 @@ import {
 } from "./helpers/database";
 import { timelinePost, timelineResult } from "./helpers/timeline";
 
-describe("停止中投稿の補完", () => {
+describe("取得が途切れた間の投稿の補完", () => {
   test("収集ループは履歴の末尾の形とnotBeforeより古いページを補完の完了として保存する", async () => {
     const cases = [
       {
@@ -1050,18 +1053,19 @@ describe("動いている間に途切れた取得の補完", () => {
 
   test("会話のモジュールは、その中の本人の最も新しい投稿の時刻で、前に取得した所まで届いたかを決める", async () => {
     // `latest` の配列 1 つが 1 つのエントリで、中身は投稿時刻である。
-    const cases: Array<{ latest: string[][]; pending: boolean }> = [
+    const cases: Array<{ latest: string[][]; unreadable?: string[]; pending: boolean }> = [
       { latest: [["01:50"], ["00:50"]], pending: false },
       { latest: [["01:50"], ["01:40", "00:50"]], pending: true },
       { latest: [["01:50", "00:40"]], pending: true },
       { latest: [["01:50"], ["00:40", "00:50"]], pending: false },
+      { latest: [["01:50"], ["00:40", "01:30"]], unreadable: ["01:30"], pending: true },
       { latest: [], pending: false },
     ];
-    for (const { latest, pending } of cases) {
+    for (const { latest, unreadable, pending } of cases) {
       const { requests, notBefore } = await collectLatest([
         { at: "01:00", entries: [["00:50"]] },
-        { at: "02:00", entries: latest },
-        { at: "03:00", entries: latest },
+        { at: "02:00", entries: latest, unreadable },
+        { at: "03:00", entries: latest, unreadable },
       ]);
       expect(requests.includes("from-02:00")).toBe(pending);
       expect(notBefore).toBe(pending ? time("01:00") : "2026-09-01T00:00:00.000Z");
@@ -1088,6 +1092,39 @@ describe("動いている間に途切れた取得の補完", () => {
       },
     ]);
     expect(requests).toEqual([null, "from-01:00", null, "from-04:00", null, "from-04:00/2", null]);
+  });
+
+  test("前に取得した時刻と同じ秒の投稿も、補完で送る", async () => {
+    const context = createTestContext();
+    try {
+      const targetId = addTarget(context, { handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
+      const posts = ["2026-09-02T00:59:59.000Z", "2026-09-02T01:00:00.000Z"].map(
+        (createdAt, index) => ({
+          id: index + 1,
+          postId: `${index + 1}`,
+          createdAt,
+          isNew: true,
+          typesJson: '["original"]',
+          mediaTypesJson: null,
+          referencedPostIdsJson: "[]",
+          referencedAuthorHandle: null,
+        }),
+      );
+      const sender = createRecordingSender();
+      const result = await deliverNewInternalPosts({
+        delivery: new DeliveryService(context.routes, context.deliveries, sender),
+        target: { id: targetId, handle: "example" },
+        posts,
+        attemptedAt: "2026-09-02T04:00:00.000Z",
+        notBefore: "2026-09-02T01:00:00.200Z",
+      });
+      expect(sender.sent).toEqual(["c:https://x.com/example/status/2"]);
+      expect(result.suppressed).toBe(1);
+    } finally {
+      context.db.close();
+    }
   });
 
   interface Latest {
@@ -1490,11 +1527,12 @@ describe("永続送信キュー", () => {
 });
 
 /**
- * 渡した最新のページを順に返す。`entries` は、監視対象本人の投稿時刻をエントリごとにまとめたもの。
+ * 渡した最新のページを順に返す。`entries` は、監視対象本人の投稿時刻をエントリごとにまとめたもので、
+ * `unreadable` の時刻の投稿は、本文が無く ID だけが読める。
  * 01:00 のページからの補完は 1 ページで終わり、ほかは終わらない。
  */
 async function collectLatest(
-  pages: Array<{ at: string; entries: string[][] }>,
+  pages: Array<{ at: string; entries: string[][]; unreadable?: string[] | undefined }>,
 ): Promise<{ requests: Array<string | null>; notBefore: string | undefined }> {
   const context = createTestContext();
   try {
@@ -1515,14 +1553,14 @@ async function collectLatest(
               ? page([], null, [])
               : timelineResult({ hasUnknownEntries: true, bottomCursor: `${cursor}/2` });
           }
-          const { at, entries } = pages[polls]!;
+          const { at, entries, unreadable = [] } = pages[polls]!;
           polls += 1;
           if (polls === pages.length) controller.abort();
           return {
             ...page(
-              [...new Set(entries.flat())].map((value) =>
-                postAt(postIdAt(time(value)), time(value)),
-              ),
+              [...new Set(entries.flat())]
+                .filter((value) => !unreadable.includes(value))
+                .map((value) => postAt(postIdAt(time(value)), time(value))),
               `from-${at}`,
               [],
             ),
