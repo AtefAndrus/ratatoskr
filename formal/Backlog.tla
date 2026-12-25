@@ -1,7 +1,7 @@
 ------------------------------- MODULE Backlog -------------------------------
 (***************************************************************************)
-(* 1 つの監視対象のタイムラインを、内部 GraphQL の通常取得と、停止中の     *)
-(* 投稿の補完で読み、投稿を送信キューへ入れるまで。                        *)
+(* 1 つの監視対象のタイムラインを、内部 GraphQL の通常取得と、取得が       *)
+(* 途切れた間の投稿の補完で読み、投稿を送信キューへ入れるまで。            *)
 (* 投稿は古い順の番号で表し、番号を時刻としても使う。時刻 t の取得は、     *)
 (* 1..t の投稿があるときの応答を返す。                                     *)
 (*                                                                         *)
@@ -11,7 +11,7 @@
 (*               を送るまで。補完なら BacklogRepository.acquire、通常取得  *)
 (*               なら prepareForStartup を含む                             *)
 (*   Succeed     応答の後。recordObservation、enqueueBatch と、同じ        *)
-(*               トランザクションの startFromLatestOnce か savePage        *)
+(*               トランザクションの recordLatest か savePage               *)
 (*   Fail        X がエラーを返す。補完なら BacklogRepository.stop         *)
 (*   ExpireLease lease_until を過ぎる                                      *)
 (*   Crash       プロセスの停止。応答を待つ要求は捨てられる                *)
@@ -28,10 +28,10 @@ CONSTANTS
   MaxPosts,
   PageSize,      \* 既知の投稿との重なりは 3 件で判定する。3 では境界より古いだけのページと区別できない
   MaxCrashes,
-  SHORT_GAPS,    \* 動いている間は、正常な通常取得の間の投稿が 1 ページに収まる
   CRASH_SAVING,  \* CrashSaving を起こす
   DUMP,
-  MUT_KEEP_CURSOR,     \* 補完の途中で起動し直しても、前のカーソルからだけ続ける
+  MUT_STARTUP_ONLY,    \* 動いている間の途切れを調べず、起動の後だけ補完を始める
+  MUT_KEEP_CURSOR,     \* 補完の途中で取得が途切れても、前のカーソルからだけ続ける
   MUT_MOVE_BOUNDARY,   \* 最新のページから補完し直すとき、境界を最後の正常取得へ進める
   MUT_SAVE_ANY_CURSOR, \* 今のカーソルと違うページの結果でも、補完の進捗を進める
   MUT_BASELINE_NOW,    \* 補完の境界に、最後の正常取得ではなく起動の時刻を使う
@@ -49,7 +49,7 @@ VARIABLES
   up,         \* プロセスが動いているか
   crashes,
   startup,    \* 起動時の初期化: "none" | "awaiting" | "done" (プロセス内)
-  covered,    \* 初期化を始めた時点での、最後の正常な通常取得の時刻 (プロセス内)
+  covered,    \* ここまでの投稿は、キューに入ったか、途中の補完が残している (プロセス内)
   lastOk,     \* 最後の正常な通常取得の時刻 (観測の表)
   state,      \* backlog_progress.state。行が無ければ "none"
   cursor,     \* next_cursor。c なら、次のページは c より古い投稿
@@ -89,14 +89,8 @@ Init ==
   /\ backfill = [r \in Receivers |-> FALSE]
   /\ request = [r \in Receivers |-> Idle]
 
-\* 起動してから最初に成功する通常取得より前は、間がいくら空いても補完が埋める。
-GapIsShort ==
-  /\ startup = "done" => posted < lastOk + PageSize
-  /\ startup = "awaiting" => \A r \in Receivers : request[r][1] = "latest" => posted < request[r][2] + PageSize
-
 Post ==
   /\ posted < MaxPosts
-  /\ SHORT_GAPS => GapIsShort
   /\ posted' = posted + 1
   /\ UNCHANGED <<queued, up, crashes, startup, covered, lastOk, state, cursor, notBefore, lease, backfill, request>>
   /\ Log("Post", 0)
@@ -137,21 +131,22 @@ PlanBackfill(r) == backfill' = [backfill EXCEPT ![r] = ~MUT_NO_BACKFILL /\ state
 SucceedLatest(r) ==
   LET at     == request[r][2]
       page   == Page(at + 1)
-      \* 最新のページが、起動前の最後の正常取得より古い投稿まで届いたか。
+      \* 最新のページが、取得済みの投稿まで届いたか。
       joined == \E n \in page : n <= covered
-      again  == startup = "awaiting" /\ cursor # NoCursor /\ ~joined /\ ~MUT_KEEP_CURSOR
+      gap    == startup = "done" /\ page # {} /\ ~joined /\ ~MUT_STARTUP_ONLY
+      again  == cursor # NoCursor /\ ~MUT_KEEP_CURSOR /\ (gap \/ (startup = "awaiting" /\ ~joined))
+      begin  == cursor = NoCursor /\ (gap \/ startup = "awaiting")
   IN
   /\ request[r][1] = "latest"
   /\ queued' = queued \cup page
   /\ lastOk' = IF at > lastOk THEN at ELSE lastOk
-  /\ IF startup = "awaiting"
-     THEN /\ startup' = "done"
-          /\ IF cursor = NoCursor \/ again
-             THEN state' = "pending" /\ cursor' = Bottom(at + 1) /\ lease' = 0
-             ELSE UNCHANGED <<state, cursor, lease>>
-     ELSE UNCHANGED <<startup, state, cursor, lease>>
+  /\ startup' = "done"
+  /\ covered' = IF at > covered THEN at ELSE covered
+  /\ IF begin \/ again
+     THEN state' = "pending" /\ cursor' = Bottom(at + 1) /\ lease' = 0
+     ELSE UNCHANGED <<state, cursor, lease>>
   /\ PlanBackfill(r)
-  /\ notBefore' = IF again /\ MUT_MOVE_BOUNDARY THEN covered ELSE notBefore
+  /\ notBefore' = IF (begin /\ gap) \/ (again /\ MUT_MOVE_BOUNDARY) THEN covered ELSE notBefore
 
 SucceedOlder(r) ==
   LET from  == request[r][3]
@@ -166,12 +161,12 @@ SucceedOlder(r) ==
           /\ cursor' = IF ended THEN NoCursor ELSE Bottom(from)
           /\ lease' = 0
      ELSE UNCHANGED <<state, cursor, lease>>
-  /\ UNCHANGED <<startup, lastOk, notBefore, backfill>>
+  /\ UNCHANGED <<startup, covered, lastOk, notBefore, backfill>>
 
 Succeed(r) ==
   /\ SucceedLatest(r) \/ SucceedOlder(r)
   /\ Finish(r)
-  /\ UNCHANGED <<posted, up, crashes, covered>>
+  /\ UNCHANGED <<posted, up, crashes>>
   /\ Log("Succeed", r)
 
 Fail(r) ==

@@ -162,7 +162,7 @@ class World {
 
   observe(): Record<string, unknown> {
     const progress = this.context.backlog.get(this.target.id);
-    const startup = this.backlog["startupInitialization"].get(this.target.id);
+    const coverage = this.backlog["coverage"].get(this.target.id);
     const leased =
       typeof progress?.leaseUntil === "string" && Date.parse(progress.leaseUntil) > Date.now();
     const lastOk = this.context.db
@@ -176,9 +176,8 @@ class World {
       .all() as Array<{ postId: string }>;
     return {
       queued: queued.map(({ postId }) => this.postedAt.findIndex((at) => idOf(at) === postId) + 1),
-      startup: this.up ? startupOf(startup?.state) : "none",
-      covered:
-        this.up && startup?.state === "awaiting_latest" ? this.countUntil(startup.coveredUntil) : 0,
+      startup: this.up ? startupOf(coverage?.phase) : "none",
+      covered: this.up ? this.countUntil(coverage?.until ?? null) : 0,
       lastOk: this.countUntil(lastOk.fetchedAt),
       state: progress?.state ?? "none",
       cursor: Number(progress?.nextCursor ?? this.noCursor),
@@ -249,12 +248,11 @@ function idOf(postedAt: number): string {
   return postIdAt(new Date(postedAt).toISOString());
 }
 
-function startupOf(state: "awaiting_latest" | "complete" | undefined): string {
-  if (state === undefined) return "none";
-  return state === "complete" ? "done" : "awaiting";
+function startupOf(phase: "awaiting_latest" | "running" | undefined): string {
+  if (phase === undefined) return "none";
+  return phase === "running" ? "done" : "awaiting";
 }
 
-/** 初期化が済むと `covered` は使われず、コードは持たないので比べない。 */
 function expected(key: string): ReturnType<World["observe"]> {
   const [
     ,
@@ -274,7 +272,7 @@ function expected(key: string): ReturnType<World["observe"]> {
   return {
     queued: queued.toSorted((a, b) => a - b),
     startup,
-    covered: startup === "awaiting" ? covered : 0,
+    covered,
     lastOk,
     state,
     cursor,

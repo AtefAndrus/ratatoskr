@@ -69,10 +69,8 @@ export interface InternalPollCollectorDependencies {
   scheduler?: AdaptivePollScheduler;
 }
 
-/** 最新のページの取得か、停止中の投稿をさかのぼる補完の取得か。 */
-type PollMode =
-  | { kind: "latest"; initializesBacklog: boolean }
-  | { kind: "backfill"; cursor: string; notBefore: string };
+/** 最新のページの取得か、取得が途切れた間の投稿をさかのぼる補完の取得か。 */
+type PollMode = { kind: "latest" } | { kind: "backfill"; cursor: string; notBefore: string };
 
 /**
  * 監視対象本人のタイムラインを適応間隔で取得し、Web Push が拾わない返信などを補完する。
@@ -177,8 +175,8 @@ export class InternalPollCollector {
       }
     }
     noteActivity(`backlog.prepareForStartup ${this.deps.receiverLabel}/${target.handle}`);
-    const initializesBacklog = this.deps.backlog.prepareForStartup(target.id);
-    const summary = await this.pollTarget(target, signal, { kind: "latest", initializesBacklog });
+    this.deps.backlog.prepareForStartup(target.id);
+    const summary = await this.pollTarget(target, signal, { kind: "latest" });
     const progress = this.deps.backlog.get(target.id);
     if (progress?.state === "pending" && progress.nextCursor !== null) {
       this.backfillNext.add(target.id);
@@ -287,21 +285,22 @@ export class InternalPollCollector {
   ): void {
     const failure = result.error ?? result.parseError;
     if (mode.kind === "latest") {
-      if (mode.initializesBacklog && failure === null) {
-        const ownPostIds = new Set(
-          result.posts
-            .filter((post) => post.authorUserId === target.userId)
-            .map((post) => post.postId),
-        );
-        this.deps.backlog.startFromLatestOnce(
-          target.id,
-          {
-            bottomCursor: result.bottomCursor,
-            ownRegularPostIds: result.regularPostIds.filter((postId) => ownPostIds.has(postId)),
-          },
-          result.completedAt,
-        );
-      }
+      if (failure !== null) return;
+      const own = new Set(
+        result.posts
+          .filter((post) => post.authorUserId === target.userId)
+          .map((post) => post.postId),
+      );
+      this.deps.backlog.recordLatest(
+        target.id,
+        {
+          fetchedAt: result.fetchedAt,
+          bottomCursor: result.bottomCursor,
+          ownPostIds: result.unpinnedPostIds.filter((postId) => own.has(postId)),
+          ownRegularPostIds: result.regularPostIds.filter((postId) => own.has(postId)),
+        },
+        result.completedAt,
+      );
       return;
     }
     if (failure !== null) {
