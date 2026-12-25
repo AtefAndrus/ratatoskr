@@ -1053,19 +1053,25 @@ describe("動いている間に途切れた取得の補完", () => {
 
   test("会話のモジュールは、その中の本人の最も新しい投稿の時刻で、前に取得した所まで届いたかを決める", async () => {
     // `latest` の配列 1 つが 1 つのエントリで、中身は投稿時刻である。
-    const cases: Array<{ latest: string[][]; unreadable?: string[]; pending: boolean }> = [
+    const cases: Array<{
+      latest: string[][];
+      unreadable?: string[];
+      noAuthor?: string[];
+      pending: boolean;
+    }> = [
       { latest: [["01:50"], ["00:50"]], pending: false },
       { latest: [["01:50"], ["01:40", "00:50"]], pending: true },
       { latest: [["01:50", "00:40"]], pending: true },
       { latest: [["01:50"], ["00:40", "00:50"]], pending: false },
       { latest: [["01:50"], ["00:40", "01:30"]], unreadable: ["01:30"], pending: true },
+      { latest: [["01:50"], ["00:40", "01:30"]], noAuthor: ["01:30"], pending: true },
       { latest: [], pending: false },
     ];
-    for (const { latest, unreadable, pending } of cases) {
+    for (const { latest, unreadable, noAuthor, pending } of cases) {
       const { requests, notBefore } = await collectLatest([
         { at: "01:00", entries: [["00:50"]] },
-        { at: "02:00", entries: latest, unreadable },
-        { at: "03:00", entries: latest, unreadable },
+        { at: "02:00", entries: latest, unreadable, noAuthor },
+        { at: "03:00", entries: latest, unreadable, noAuthor },
       ]);
       expect(requests.includes("from-02:00")).toBe(pending);
       expect(notBefore).toBe(pending ? time("01:00") : "2026-09-01T00:00:00.000Z");
@@ -1528,11 +1534,16 @@ describe("永続送信キュー", () => {
 
 /**
  * 渡した最新のページを順に返す。`entries` は、監視対象本人の投稿時刻をエントリごとにまとめたもので、
- * `unreadable` の時刻の投稿は、本文が無く ID だけが読める。
+ * `unreadable` の時刻の投稿は、本文が無く ID だけが読める。`noAuthor` の時刻の投稿は、投稿者だけが読めない。
  * 01:00 のページからの補完は 1 ページで終わり、ほかは終わらない。
  */
 async function collectLatest(
-  pages: Array<{ at: string; entries: string[][]; unreadable?: string[] | undefined }>,
+  pages: Array<{
+    at: string;
+    entries: string[][];
+    unreadable?: string[] | undefined;
+    noAuthor?: string[] | undefined;
+  }>,
 ): Promise<{ requests: Array<string | null>; notBefore: string | undefined }> {
   const context = createTestContext();
   try {
@@ -1553,14 +1564,17 @@ async function collectLatest(
               ? page([], null, [])
               : timelineResult({ hasUnknownEntries: true, bottomCursor: `${cursor}/2` });
           }
-          const { at, entries, unreadable = [] } = pages[polls]!;
+          const { at, entries, unreadable = [], noAuthor = [] } = pages[polls]!;
           polls += 1;
           if (polls === pages.length) controller.abort();
           return {
             ...page(
               [...new Set(entries.flat())]
                 .filter((value) => !unreadable.includes(value))
-                .map((value) => postAt(postIdAt(time(value)), time(value))),
+                .map((value) => ({
+                  ...postAt(postIdAt(time(value)), time(value)),
+                  authorUserId: noAuthor.includes(value) ? null : "42",
+                })),
               `from-${at}`,
               [],
             ),

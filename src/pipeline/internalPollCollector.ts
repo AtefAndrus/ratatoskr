@@ -296,7 +296,7 @@ export class InternalPollCollector {
         {
           fetchedAt: result.fetchedAt,
           bottomCursor: result.bottomCursor,
-          reachesBackToMs: reachesBackTo(result, own),
+          reachesBackToMs: reachesBackTo(result, target.userId),
           ownRegularPostIds: result.regularPostIds.filter((postId) => own.has(postId)),
         },
         result.completedAt,
@@ -357,9 +357,13 @@ export class InternalPollCollector {
  */
 function reachesBackTo(
   page: Pick<InternalTimelineFetchResult, "entryPostIds" | "posts">,
-  own: ReadonlySet<string>,
+  targetUserId: string,
 ): number | null {
-  const others = new Set(page.posts.map((post) => post.postId).filter((id) => !own.has(id)));
+  const others = new Set(
+    page.posts
+      .filter((post) => post.authorUserId !== null && post.authorUserId !== targetUserId)
+      .map((post) => post.postId),
+  );
   const entryTimes = page.entryPostIds.flatMap((postIds) => {
     const times = postIds
       .filter((postId) => !others.has(postId))

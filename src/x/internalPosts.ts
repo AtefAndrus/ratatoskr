@@ -30,7 +30,7 @@ export interface InternalTimelinePage {
    * 本文から取ると、削除済みや閲覧不可の投稿の表し方が変わるたびに枠を数え落とし、補完を早く止めるため。
    */
   unpinnedPostIds: string[];
-  /** `unpinnedPostIds` をエントリごとに分けたもの。会話のモジュールは、複数の投稿で 1 つのエントリになる。 */
+  /** `unpinnedPostIds` をエントリごとに分けたもの。既にあるモジュールへ後から足す命令の投稿は含まない。会話のモジュールは、複数の投稿で 1 つのエントリになる。 */
   entryPostIds: string[][];
   /** 投稿枠ともカーソルとも投稿を持たないモジュールとも判別できないエントリや命令があった。 */
   hasUnknownEntries: boolean;
