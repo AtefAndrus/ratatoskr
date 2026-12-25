@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 
 import { BACKLOG_PAGE_LIMIT } from "../src/db/repositories/backlog";
 import { applyMigrations } from "../src/db/schema";
@@ -460,7 +460,7 @@ describe("停止中投稿の補完", () => {
           {
             fetchedAt: "2026-09-03T00:00:00.000Z",
             bottomCursor,
-            ownPostIds: [],
+            reachesBackToMs: null,
             ownRegularPostIds: [],
           },
           "2026-09-03T00:00:00.000Z",
@@ -996,7 +996,12 @@ describe("動いている間に途切れた取得の補完", () => {
     const targetId = addTarget(context, { userId: "42", handle: "example" });
     context.routes.add({ targetId, guildId: "g", channelId: "c" });
     setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
-    const enqueueBatch = spyOn(context.deliveries, "enqueueBatch");
+    // 途切れた後の補完を始める所で、トランザクションを失敗させる。
+    context.db.run(
+      `CREATE TEMP TRIGGER fail_backfill BEFORE UPDATE ON main.backlog_progress
+       WHEN NEW.next_cursor = 'from-02:00'
+       BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`,
+    );
     try {
       const latest = (at: string, posted: string): InternalTimelineFetchResult => {
         const { postId } = postAt(postIdAt(time(posted)), time(posted));
@@ -1019,11 +1024,6 @@ describe("動いている間に途切れた取得の補完", () => {
           async fetchUserTweetsAndReplies(_target, cursor) {
             if (cursor !== undefined) return page([], null, []);
             polls += 1;
-            if (polls === 2) {
-              enqueueBatch.mockImplementationOnce(() => {
-                throw new Error("database is locked");
-              });
-            }
             if (polls === results.length) controller.abort();
             return results[polls - 1]!;
           },
@@ -1044,17 +1044,56 @@ describe("動いている間に途切れた取得の補完", () => {
         notBefore: time("01:00"),
       });
     } finally {
-      enqueueBatch.mockRestore();
       context.db.close();
     }
   });
 
+  test("会話のモジュールは、その中の本人の最も新しい投稿の時刻で、前に取得した所まで届いたかを決める", async () => {
+    // `latest` の配列 1 つが 1 つのエントリで、中身は投稿時刻である。
+    const cases: Array<{ latest: string[][]; pending: boolean }> = [
+      { latest: [["01:50"], ["00:50"]], pending: false },
+      { latest: [["01:50"], ["01:40", "00:50"]], pending: true },
+      { latest: [["01:50", "00:40"]], pending: true },
+      { latest: [["01:50"], ["00:40", "00:50"]], pending: false },
+      { latest: [], pending: false },
+    ];
+    for (const { latest, pending } of cases) {
+      const { requests, notBefore } = await collectLatest([
+        { at: "01:00", entries: [["00:50"]] },
+        { at: "02:00", entries: latest },
+        { at: "03:00", entries: latest },
+      ]);
+      expect(requests.includes("from-02:00")).toBe(pending);
+      expect(notBefore).toBe(pending ? time("01:00") : "2026-09-01T00:00:00.000Z");
+    }
+  });
+
+  test("返信の会話だけが並ぶ監視対象でも、途切れていなければ、途中の補完を続ける", async () => {
+    const { requests } = await collectLatest([
+      { at: "01:00", entries: [["00:50", "00:10"]] },
+      { at: "04:00", entries: [["03:50", "00:50"]] },
+      {
+        at: "05:00",
+        entries: [
+          ["04:50", "00:50"],
+          ["03:50", "00:50"],
+        ],
+      },
+      {
+        at: "06:00",
+        entries: [
+          ["05:50", "00:50"],
+          ["04:50", "00:50"],
+        ],
+      },
+    ]);
+    expect(requests).toEqual([null, "from-01:00", null, "from-04:00", null, "from-04:00/2", null]);
+  });
+
   interface Latest {
     at: string;
-    /** 通常エントリの投稿時刻。 */
-    regular?: string[];
-    /** 会話のモジュールにある、監視対象本人の投稿の時刻。 */
-    inModule?: string[];
+    /** 監視対象本人の投稿時刻。 */
+    posted?: string[];
     cursor?: string | null;
   }
 
@@ -1072,21 +1111,24 @@ describe("動いている間に途切れた取得の補完", () => {
       const targetId = addTarget(context);
       context.routes.add({ targetId, guildId: "g", channelId: "c" });
       setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
-      const record = ({ at, regular = [], inModule = [], cursor = `from-${at}` }: Latest): void => {
-        const ownRegularPostIds = regular.map((value) => postIdAt(time(value)));
+      const record = ({ at, posted = [], cursor = `from-${at}` }: Latest): void => {
+        const ownRegularPostIds = posted.map((value) => postIdAt(time(value)));
         context.backlog.recordLatest(
           targetId,
           {
             fetchedAt: time(at),
             bottomCursor: cursor,
-            ownPostIds: [...ownRegularPostIds, ...inModule.map((value) => postIdAt(time(value)))],
+            reachesBackToMs:
+              posted.length === 0
+                ? null
+                : Math.min(...posted.map((value) => Date.parse(time(value)))),
             ownRegularPostIds,
           },
           time(at),
         );
       };
       context.backlog.prepareForStartup(targetId);
-      record({ at: "01:00", regular: ["00:50"], cursor: null });
+      record({ at: "01:00", posted: ["00:50"], cursor: null });
       const progress = () => {
         const { state, nextCursor, notBefore } = context.backlog.get(targetId)!;
         return { state, nextCursor, notBefore: notBefore.slice(11, 16) };
@@ -1100,8 +1142,8 @@ describe("動いている間に途切れた取得の補完", () => {
 
   test("最新のページが前に取得した所まで届いていれば、補完を始めない", () => {
     withRunningTarget((record, progress) => {
-      record({ at: "02:00", regular: ["01:50", "00:50"] });
-      record({ at: "03:00", regular: ["02:50", "01:50"] });
+      record({ at: "02:00", posted: ["01:50", "00:50"] });
+      record({ at: "03:00", posted: ["02:50", "01:50"] });
       expect(progress().state).toBe("complete");
     });
   });
@@ -1110,20 +1152,7 @@ describe("動いている間に途切れた取得の補完", () => {
     withRunningTarget((record, progress) => {
       record({ at: "02:00" });
       expect(progress().state).toBe("complete");
-      record({ at: "03:00", regular: ["02:50"] });
-      expect(progress()).toEqual({
-        state: "pending",
-        nextCursor: "from-03:00",
-        notBefore: "01:00",
-      });
-    });
-  });
-
-  test("会話のモジュールにだけ古い投稿があるページでは決めず、古い投稿が無くなったら、前に取得した所から補完する", () => {
-    withRunningTarget((record, progress) => {
-      record({ at: "02:00", regular: ["01:50"], inModule: ["00:40"] });
-      expect(progress().state).toBe("complete");
-      record({ at: "03:00", inModule: ["02:50"] });
+      record({ at: "03:00", posted: ["02:50"] });
       expect(progress()).toEqual({
         state: "pending",
         nextCursor: "from-03:00",
@@ -1134,9 +1163,9 @@ describe("動いている間に途切れた取得の補完", () => {
 
   test("途切れた後のページに次のカーソルが無ければ、次の通常取得で補完を始める", () => {
     withRunningTarget((record, progress) => {
-      record({ at: "02:00", regular: ["01:50"], cursor: null });
+      record({ at: "02:00", posted: ["01:50"], cursor: null });
       expect(progress().state).toBe("complete");
-      record({ at: "03:00", regular: ["02:50", "01:50"] });
+      record({ at: "03:00", posted: ["02:50", "01:50"] });
       expect(progress()).toEqual({
         state: "pending",
         nextCursor: "from-03:00",
@@ -1147,23 +1176,23 @@ describe("動いている間に途切れた取得の補完", () => {
 
   test("補完の途中でまた途切れたら、境界を変えずに最新のページから補完し直す", () => {
     withRunningTarget((record, progress) => {
-      record({ at: "02:00", regular: ["01:50"] });
-      record({ at: "03:00", regular: ["02:50"] });
+      record({ at: "02:00", posted: ["01:50"] });
+      record({ at: "03:00", posted: ["02:50"] });
       expect(progress()).toEqual({
         state: "pending",
         nextCursor: "from-03:00",
         notBefore: "01:00",
       });
-      record({ at: "04:00", regular: ["03:50", "02:50"] });
+      record({ at: "04:00", posted: ["03:50", "02:50"] });
       expect(progress().nextCursor).toBe("from-03:00");
     });
   });
 
   test("先に要求した通常取得の応答が後から届いても、取得した所を戻さない", () => {
     withRunningTarget((record, progress) => {
-      record({ at: "03:00", regular: ["02:50", "00:50"] });
-      record({ at: "02:00", regular: ["01:50", "00:50"] });
-      record({ at: "05:00", regular: ["04:50"] });
+      record({ at: "03:00", posted: ["02:50", "00:50"] });
+      record({ at: "02:00", posted: ["01:50", "00:50"] });
+      record({ at: "05:00", posted: ["04:50"] });
       expect(progress().notBefore).toBe("03:00");
     });
   });
@@ -1171,8 +1200,8 @@ describe("動いている間に途切れた取得の補完", () => {
   test("途切れる前に見えた投稿と3件重なるページで、補完を完了にする", () => {
     withRunningTarget((record, progress, context, targetId) => {
       const seen = ["01:50", "01:40", "00:50"];
-      record({ at: "02:00", regular: seen });
-      record({ at: "04:00", regular: ["03:50"] });
+      record({ at: "02:00", posted: seen });
+      record({ at: "04:00", posted: ["03:50"] });
       context.backlog.savePage({
         targetId,
         receiverId: 1,
@@ -1459,6 +1488,62 @@ describe("永続送信キュー", () => {
     }
   });
 });
+
+/**
+ * 渡した最新のページを順に返す。`entries` は、監視対象本人の投稿時刻をエントリごとにまとめたもの。
+ * 01:00 のページからの補完は 1 ページで終わり、ほかは終わらない。
+ */
+async function collectLatest(
+  pages: Array<{ at: string; entries: string[][] }>,
+): Promise<{ requests: Array<string | null>; notBefore: string | undefined }> {
+  const context = createTestContext();
+  try {
+    const targetId = addTarget(context, { userId: "42", handle: "example" });
+    context.routes.add({ targetId, guildId: "g", channelId: "c" });
+    setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
+    const controller = new AbortController();
+    const requests: Array<string | null> = [];
+    let polls = 0;
+    const collector = new InternalPollCollector({
+      receiverId: addReceiver(context),
+      receiverLabel: "receiver-a",
+      client: {
+        async fetchUserTweetsAndReplies(_target, cursor) {
+          requests.push(cursor ?? null);
+          if (cursor !== undefined) {
+            return cursor === "from-01:00"
+              ? page([], null, [])
+              : timelineResult({ hasUnknownEntries: true, bottomCursor: `${cursor}/2` });
+          }
+          const { at, entries } = pages[polls]!;
+          polls += 1;
+          if (polls === pages.length) controller.abort();
+          return {
+            ...page(
+              [...new Set(entries.flat())].map((value) =>
+                postAt(postIdAt(time(value)), time(value)),
+              ),
+              `from-${at}`,
+              [],
+            ),
+            entryPostIds: entries.map((values) => values.map((value) => postIdAt(time(value)))),
+            fetchedAt: time(at),
+          };
+        },
+      },
+      targets: context.targets,
+      observations: context.observations,
+      backlog: context.backlog,
+      delivery: new DeliveryService(context.routes, context.deliveries, createRecordingSender()),
+      selectTargets: (targets) => targets,
+      scheduler: fastScheduler(),
+    });
+    await collector.run(controller.signal);
+    return { requests, notBefore: context.backlog.get(targetId)?.notBefore };
+  } finally {
+    context.db.close();
+  }
+}
 
 function fastScheduler(): AdaptivePollScheduler {
   return new AdaptivePollScheduler([], Date.now(), {

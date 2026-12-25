@@ -31,6 +31,7 @@ export interface InternalTimelineFetchResult extends InternalGraphqlResponse {
   parseError: string | null;
   posts: InternalTimelinePost[];
   regularPostIds: string[];
+  entryPostIds: string[][];
   unpinnedPostIds: string[];
   hasUnknownEntries: boolean;
   bottomCursor: string | null;
@@ -136,6 +137,7 @@ export class XInternalGraphqlClient {
     });
     let posts: InternalTimelinePost[] = [];
     let regularPostIds: string[] = [];
+    let entryPostIds: string[][] = [];
     let unpinnedPostIds: string[] = [];
     let hasUnknownEntries = true;
     let parsedBottomCursor: string | null = null;
@@ -145,6 +147,7 @@ export class XInternalGraphqlClient {
         const page = extractTimelinePage(JSON.parse(response.responseText));
         posts = page.posts;
         regularPostIds = page.regularPostIds;
+        entryPostIds = page.entryPostIds;
         unpinnedPostIds = page.unpinnedPostIds;
         hasUnknownEntries = page.hasUnknownEntries;
         parsedBottomCursor = page.bottomCursor;
@@ -157,6 +160,7 @@ export class XInternalGraphqlClient {
       parseError,
       posts,
       regularPostIds,
+      entryPostIds,
       unpinnedPostIds,
       hasUnknownEntries,
       bottomCursor: parsedBottomCursor,

@@ -296,7 +296,7 @@ export class InternalPollCollector {
         {
           fetchedAt: result.fetchedAt,
           bottomCursor: result.bottomCursor,
-          ownPostIds: result.unpinnedPostIds.filter((postId) => own.has(postId)),
+          reachesBackToMs: reachesBackTo(result.entryPostIds, own),
           ownRegularPostIds: result.regularPostIds.filter((postId) => own.has(postId)),
         },
         result.completedAt,
@@ -347,6 +347,23 @@ export class InternalPollCollector {
       to: names,
     });
   }
+}
+
+/**
+ * X は会話のモジュールを、その中の本人の最も新しい投稿の時刻の位置に並べる。モジュールには古い投稿も入るので、
+ * エントリごとに最も新しい本人の投稿だけを見る。他人の投稿と固定投稿は、新しい側のページにも古いものが混ざりうるので見ない。
+ */
+function reachesBackTo(
+  entryPostIds: ReadonlyArray<readonly string[]>,
+  own: ReadonlySet<string>,
+): number | null {
+  const entryTimes = entryPostIds.flatMap((postIds) => {
+    const times = postIds
+      .filter((postId) => own.has(postId))
+      .flatMap((postId) => xSnowflakeTimestampMs(postId) ?? []);
+    return times.length === 0 ? [] : [Math.max(...times)];
+  });
+  return entryTimes.length === 0 ? null : Math.min(...entryTimes);
 }
 
 type TargetNames = Pick<TargetRecord, "handle" | "displayName">;

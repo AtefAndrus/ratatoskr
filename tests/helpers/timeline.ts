@@ -20,6 +20,7 @@ export function timelinePost(fields: Partial<InternalTimelinePost> = {}): Intern
 /**
  * 投稿を含まない、成功した取得の結果。確認したい項目だけを渡して上書きする。
  * `posts` を渡しても投稿枠は増えない。補完を試すときは `regularPostIds` と `unpinnedPostIds` も渡す。
+ * `entryPostIds` を渡さなければ、`unpinnedPostIds` の投稿が 1 件ずつのエントリとして並ぶとみなす。
  */
 export function timelineResult(
   fields: Partial<InternalTimelineFetchResult> = {},
@@ -41,6 +42,7 @@ export function timelineResult(
     parseError: null,
     regularPostIds: [],
     unpinnedPostIds: [],
+    entryPostIds: (fields.unpinnedPostIds ?? []).map((postId) => [postId]),
     hasUnknownEntries: false,
     bottomCursor: null,
     posts: [],

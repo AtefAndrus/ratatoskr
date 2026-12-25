@@ -164,6 +164,7 @@ describe("X 内部 GraphQL", () => {
       bottomCursor: "cursor-2",
       regularPostIds: ["2"],
       unpinnedPostIds: ["2", "1", "0"],
+      entryPostIds: [["2"], ["1", "0"]],
       hasUnknownEntries: false,
     });
     expect(extractTimelinePage(payload).posts.map((post) => post.postId)).toEqual([

@@ -1,7 +1,5 @@
 import type { Database } from "bun:sqlite";
 
-import { xSnowflakeTimestampMs } from "../../x/snowflake";
-
 export type BacklogState = "pending" | "complete";
 
 /**
@@ -98,12 +96,13 @@ type Coverage =
    */
   | { phase: "running"; until: string; ownRegularPostIds: readonly string[] };
 
-/** 成功した通常取得のページ。投稿はどちらも監視対象本人のもので、固定投稿を含まない。 */
+/** 成功した通常取得のページ。 */
 interface LatestPage {
   fetchedAt: string;
   bottomCursor: string | null;
-  ownPostIds: readonly string[];
-  /** 会話のモジュールの投稿を除いたもの。 */
+  /** このページが、監視対象本人の投稿をどの時刻までさかのぼって含むか。本人の投稿が無ければ null。 */
+  reachesBackToMs: number | null;
+  /** 監視対象本人の投稿。固定投稿と会話のモジュールの投稿を除く。 */
   ownRegularPostIds: readonly string[];
 }
 
@@ -127,15 +126,21 @@ export class BacklogRepository {
   recordLatest(targetId: number, page: LatestPage, now: string): void {
     const coverage = this.coverage.get(targetId);
     if (coverage === undefined) return;
+    // 本人の投稿が無いページでは、届いていないとみなす。補完し直しても、送信済みの投稿は重複排除で送られない。
+    const joined =
+      coverage.until !== null &&
+      page.reachesBackToMs !== null &&
+      page.reachesBackToMs < new Date(coverage.until).getTime();
     if (coverage.phase === "awaiting_latest") {
-      const restart = !reachesBackTo(page, coverage.until);
+      const restart = !joined;
       this.startFromLatest(targetId, page.bottomCursor, now, restart);
       // 補完し直す位置が分からないだけなので、済みにせず、次の通常取得で決め直す。
       const undecided = restart && page.bottomCursor === null;
       if (undecided && typeof this.get(targetId)?.nextCursor === "string") return;
-    } else if (!reachesBackTo(page, coverage.until)) {
-      // 判定できないページと、補完を始める位置が分からないページでは `until` を進めず、次の通常取得で決め直す。
-      if (page.bottomCursor === null || !startsAfter(page, coverage.until)) return;
+    } else if (!joined) {
+      // 本人の投稿が無いページと、補完を始める位置が分からないページでは `until` を進めず、次の通常取得で決め直す。
+      // 投稿が無い監視対象で補完を始めると、通常取得のたびに繰り返す。
+      if (page.bottomCursor === null || page.reachesBackToMs === null) return;
       this.moveBoundary(targetId, coverage.until, coverage.ownRegularPostIds, now);
       this.startFromLatest(targetId, page.bottomCursor, now, true);
     } else if (page.fetchedAt < coverage.until) {
@@ -355,28 +360,6 @@ export class BacklogRepository {
       )
       .run({ targetId, receiverId, reason, now });
   }
-}
-
-/**
- * 会話のモジュールの投稿と他人の投稿は、新しい側のページにも古いものが混ざりうるので数えない。
- * 判定できないときは、届いていないとみなす。補完し直しても、送信済みの投稿は重複排除で送られない。
- */
-function reachesBackTo(page: LatestPage, coveredUntil: string | null): boolean {
-  if (coveredUntil === null) return false;
-  return page.ownRegularPostIds.some((postId) => isPostedBefore(postId, coveredUntil));
-}
-
-/** 会話のモジュールの古い投稿は、途切れた後のページにも現れるので、あるうちは途切れたとも決めない。 */
-function startsAfter(page: LatestPage, coveredUntil: string): boolean {
-  return (
-    page.ownPostIds.length > 0 &&
-    !page.ownPostIds.some((postId) => isPostedBefore(postId, coveredUntil))
-  );
-}
-
-function isPostedBefore(postId: string, time: string): boolean {
-  const postedAtMs = xSnowflakeTimestampMs(postId);
-  return postedAtMs !== null && postedAtMs < new Date(time).getTime();
 }
 
 function toProgress(row: RawBacklogProgress): BacklogProgress {
