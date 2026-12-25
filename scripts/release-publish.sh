@@ -77,11 +77,17 @@ sync_local() {
   # --no-lazy-fetch は、リポジトリの設定で origin を promisor remote にされたとき、欠けたオブジェクトを読む
   # merge-base や update-ref が遅延取得を起こし、remote の設定 (ext:: や uploadpack) のコマンドを実行するのを防ぐ。
   # これを知らない古い git ではここの git がすべて失敗し、ローカルへの反映を諦める警告だけが出る。
-  local lg=(git -C "$repo_root" --no-replace-objects --no-lazy-fetch -c core.hooksPath=/dev/null -c core.fsmonitor=false)
-  g update-ref refs/release/commit "$commit"
+  # core.hooksPath は、設定の hook.<名前>.command で足した hook を止めないので、ここの git が起こすイベントの hook を、
+  # イベントごとの hook.<イベント>.enabled で止める。
+  local lg=(git -C "$repo_root" --no-pager --no-replace-objects --no-lazy-fetch
+    -c core.hooksPath=/dev/null -c hook.reference-transaction.enabled=false -c hook.post-index-change.enabled=false
+    -c core.fsmonitor=false)
   # mixed reset は作業ツリーに触れないので、準備したファイルや再実行までに加えた編集を失わない
   local recovery="main 上で git fetch --tags origin main && git reset refs/remotes/origin/main (作業ツリーは変わらず、stage だけが解除される)"
-  if ! "${lg[@]}" fetch --quiet --no-tags "$work" refs/release/commit; then
+  # git fetch を使わないのは、取得先の書き換え、bundle、サブモジュール、自動の gc など、設定のコマンドを実行する経路が多く、
+  # 塞ぎ切ったと確認できないため。渡す pack は base より後だけなので、base が手元に無ければ反映しない。
+  if ! "${lg[@]}" cat-file -e "$base^{commit}" ||
+    ! printf '%s\n^%s\n' "$commit" "$base" | g pack-objects --quiet --revs --stdout | "${lg[@]}" unpack-objects -q; then
     echo "release-publish: ローカルへの反映に失敗した。$recovery で揃える。" >&2
     return 0
   fi
@@ -130,7 +136,8 @@ sync_local() {
     fi
     # blob だけでなくモードと stage 番号も比べ、実行権限の変更や競合中のエントリを残す
     [ "$entry" = "100644 $(g rev-parse "$base:$file") 0	$file" ] || continue
-    "${lg[@]}" reset --quiet -- "$file" ||
+    # index の更新に続けて作業ツリーと比べると、設定の filter.<名前>.clean が動く
+    "${lg[@]}" reset --quiet --no-refresh -- "$file" ||
       echo "release-publish: $file の index を揃えられなかった。git reset -- $file で揃える (作業ツリーは変わらない)。" >&2
   done
 }
