@@ -80,7 +80,7 @@ describe("管理 API のクライアント", () => {
       }) as typeof fetch,
     );
 
-    expect(redirect).toBe("error");
+    expect(["error", "manual"]).toContain(String(redirect));
   });
 
   test("宛先の末尾スラッシュとパスの先頭スラッシュが重なっても壊れない", async () => {

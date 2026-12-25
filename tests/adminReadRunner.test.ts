@@ -138,7 +138,9 @@ describe("child process admin reader", () => {
       pending = read({ op: "targets" });
       timer.mockRestore();
       let pid = 0;
-      while (pid === 0) {
+      let ended = false;
+      void pending.then(() => (ended = true));
+      while (pid === 0 && !ended) {
         await Bun.sleep(1);
         if (existsSync(pidPath)) pid = Number(readFileSync(pidPath, "utf8"));
       }

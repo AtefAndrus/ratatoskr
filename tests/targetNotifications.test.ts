@@ -77,14 +77,14 @@ describe("configureTargetNotifications", () => {
     }
   });
 
-  test("変更した後もどれか 1 つが無効なら例外にする", async () => {
+  test("変更を送った後もどれか 1 つが無効なら例外にする", async () => {
     for (const disabled of [
       { following: false },
       { notifications: false },
       { wantRetweets: false },
     ]) {
-      const states = [userResponse(true), userResponse(true, disabled)];
-      const mockFetch = (async () => jsonResponse(states.shift()!)) as unknown as typeof fetch;
+      const mockFetch = (async (_input: string | URL | Request, init?: RequestInit) =>
+        jsonResponse(init?.method === "POST" ? {} : userResponse(true, disabled))) as typeof fetch;
 
       await expect(
         configureTargetNotifications(credentials, "example", () => {}, mockFetch),
