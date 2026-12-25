@@ -46,13 +46,13 @@ Delivery MUT_FAIL_ANY_ATTEMPT=TRUE  NoUnexcusedDuplicate
 Delivery MUT_FORGET_UNSAVED=TRUE    NoUnexcusedDuplicate
 Delivery MUT_SENT_SAME_ATTEMPT=TRUE SavedSuccessIsFinal
 Delivery MUT_NO_RECOVER=TRUE        EventuallySent
+Backlog  MUT_STARTUP_ONLY=TRUE      NoGap
 Backlog  MUT_KEEP_CURSOR=TRUE       NoGap
 Backlog  MUT_KEEP_CURSOR=TRUE       NoGapBeyondCursor
 Backlog  MUT_MOVE_BOUNDARY=TRUE     NoGap
 Backlog  MUT_SAVE_ANY_CURSOR=TRUE,NumReceivers=2,MaxCrashes=1 NoGap
 Backlog  MUT_BASELINE_NOW=TRUE      NoGap
 Backlog  MUT_NO_BACKFILL=TRUE       EventuallyQueued
-Backlog  SHORT_GAPS=FALSE           NoGap
 Backlog  CRASH_SAVING=TRUE          NoGap
 "
 

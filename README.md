@@ -33,7 +33,7 @@ X 公式 API は使わず、受信用に用意した X アカウントへ届く�
 
 - **X 公式 API が不要**：API キーの代わりに、受信用の X アカウントでログインした Cookie を使う。
 - **通知による受信**：X が Firefox 向けに送る Web Push 通知を直接受け取る。通知が届かない返信は、内部 API を定期的に取得して補う。
-- **停止中の投稿の補完**：Bot が止まっている間の投稿も、再開した後にさかのぼって送る。さかのぼれる範囲は [docs/how-it-works.md](docs/how-it-works.md#制約) にある。
+- **取得が途切れた間の投稿の補完**：Bot が止まっていた間や、X の障害などで取得が途切れていた間の投稿も、復帰した後にさかのぼって送る。さかのぼれる範囲は [docs/how-it-works.md](docs/how-it-works.md#制約) にある。
 - **投稿先ごとの絞り込み**：通常投稿、引用、リポスト、返信のどれを送るかと、画像付きの投稿だけを送るかを、投稿先ごとに選べる。
 - **投稿先の自由な組み合わせ**：1 つのアカウントを複数のチャンネルへ送ることも、複数のアカウントを 1 つのチャンネルへ集めることもできる。
 - **埋め込みの整形**：投稿 URL のドメインを `fixupx.com` か `fixvx.com` に替えて、動画や複数の画像を Discord で見やすくできる。
@@ -141,7 +141,7 @@ bun dev
 | `HEALTH_PORT` | No | `3000` | `/health` と `/admin/*` の HTTP ポート |
 | `ADMIN_API_SECRET` | No | | 管理 API の HMAC 共通シークレット。未設定なら `/admin/*` は 503 |
 | `ADMIN_ALERT_CHANNEL_ID` | No | | 受信アカウントの認証切れを知らせる Discord チャンネル ID。未設定なら通知しない |
-| `INTERNAL_POLL_ENABLED` | No | `true` | 内部 GraphQL の定期的な取得を行うか。`false` では、返信と、停止中の投稿を補わない |
+| `INTERNAL_POLL_ENABLED` | No | `true` | 内部 GraphQL の定期的な取得を行うか。`false` では、返信と、取得が途切れた間の投稿を補わない |
 | `RAW_RETENTION_DAYS` | No | `1` | 生応答本文を保持する日数 |
 | `RETENTION_DAYS` | No | `30` | 成功した内部 GraphQL 観測を保持する日数 |
 | `AUDIT_RETENTION_DAYS` | No | `120` | 失敗した観測、Web Push 通知、Discord の送信履歴、外部とのやり取りを保持する日数 |

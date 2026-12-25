@@ -30,6 +30,8 @@ export interface InternalTimelinePage {
    * 本文から取ると、削除済みや閲覧不可の投稿の表し方が変わるたびに枠を数え落とし、補完を早く止めるため。
    */
   unpinnedPostIds: string[];
+  /** `unpinnedPostIds` をエントリごとに分けたもの。既にあるモジュールへ後から足す命令の投稿は含まない。会話のモジュールは、複数の投稿で 1 つのエントリになる。 */
+  entryPostIds: string[][];
   /** 投稿枠ともカーソルとも投稿を持たないモジュールとも判別できないエントリや命令があった。 */
   hasUnknownEntries: boolean;
   bottomCursor: string | null;
@@ -41,6 +43,7 @@ export function extractTimelinePage(payload: unknown): InternalTimelinePage {
   if (instructions === null) throw new Error("応答に正常なタイムライン構造がありません");
   const results: unknown[] = [];
   const regularResults: unknown[] = [];
+  const entryPostIds: string[][] = [];
   const slots: EntrySlots = { postIds: new Set(), hasUnknown: false };
   let bottomCursor: string | null = null;
   let sawBottomCursor = false;
@@ -62,7 +65,11 @@ export function extractTimelinePage(payload: unknown): InternalTimelinePage {
       const entryResults: unknown[] = [];
       collectEntryResults(entry.content, entryResults);
       results.push(...entryResults);
-      if (!pinned && isRegularTimelineEntry(entry)) regularResults.push(...entryResults);
+      if (pinned) continue;
+      if (isRegularTimelineEntry(entry)) regularResults.push(...entryResults);
+      const entrySlots: EntrySlots = { postIds: new Set(), hasUnknown: false };
+      collectEntrySlots(entry, entrySlots);
+      if (entrySlots.postIds.size > 0) entryPostIds.push([...entrySlots.postIds]);
     }
   }
   const posts = new Map<string, InternalTimelinePost>();
@@ -79,6 +86,7 @@ export function extractTimelinePage(payload: unknown): InternalTimelinePage {
     posts: [...posts.values()],
     regularPostIds: [...regularPostIds],
     unpinnedPostIds: [...slots.postIds],
+    entryPostIds,
     hasUnknownEntries: slots.hasUnknown,
     bottomCursor: sawBottomCursor ? bottomCursor : null,
   };

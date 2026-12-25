@@ -134,7 +134,7 @@ bun run cli admin /admin/logs "level=warn&lines=100"
 | プロセスがいつ再起動したか | `/admin/runs` | 新しい起動の `startedAt` と、その前の行の `stoppedAt` または `lastSeenAt` で時刻を絞る |
 | 特定の transaction pair に取得失敗が偏っているか | `/admin/observations` の `transactionVerification`、`responseStatus`、`error`、`parseError` | 404 を返した pair は辞書を取り直すまで (6 時間ごと) その操作で選ばれなくなるので、受け付けられない pair の 404 は取り直しごとにほぼ 1 件しか出ず、件数の偏りとしては現れにくい。辞書を取り直すたびに同じ verification の 404 が出るかを見て、`/admin/logs` の `Transaction pair rejected` (同じ先頭 16 文字を含む) と突き合わせる |
 | ある投稿が届かなかった、または遅れた理由 | `/admin/posts/<postId>` | 下の「投稿 1 件をたどる」を参照する |
-| 停止中投稿の補完がどこまで進んだか | `/admin/backlog` の `progress` | `state` が `pending` なら `nextCursor` から続ける。ただし、再起動した後の最新のページが、停止前の最後の正常な取得まで届かなければ、最新のページから補完し直すので、`nextCursor` が新しい側へ戻り、`pagesFetched` と `seenCursors` も数え直しになる。`lastStopReason` は直近ページの保存、429などの取得失敗、既知投稿との重なり、Bottomカーソルの欠落、カーソル循環、固定投稿以外の投稿枠も判別できないエントリも無いページ (`timeline_exhausted`)、投稿枠がすべて `notBefore` より古いページ (`not_before_reached`)、400 ページの上限 (`page_limit_reached`) のいずれで止まったかを示す。`page_limit_reached` では、それより先のページにある停止中の投稿は補完されない。X の応答が変わって終端を判定できなくなった可能性があるので、`/admin/observations/<id>` で直近の補完ページの生応答を確かめる |
+| 取得が途切れた間の投稿の補完がどこまで進んだか | `/admin/backlog` の `progress` | `state` が `pending` なら `nextCursor` から続ける。ただし、再起動か取得の途切れの後の最新のページが、その前の最後の正常な取得まで届かなければ、最新のページから補完し直すので、`nextCursor` が新しい側へ戻り、`pagesFetched` と `seenCursors` も数え直しになる。`lastStopReason` は直近ページの保存、429などの取得失敗、既知投稿との重なり、Bottomカーソルの欠落、カーソル循環、固定投稿以外の投稿枠も判別できないエントリも無いページ (`timeline_exhausted`)、投稿枠がすべて `notBefore` より古いページ (`not_before_reached`)、400 ページの上限 (`page_limit_reached`) のいずれで止まったかを示す。`page_limit_reached` では、それより先のページにある投稿は補完されない。X の応答が変わって終端を判定できなくなった可能性があるので、`/admin/observations/<id>` で直近の補完ページの生応答を確かめる |
 | Discord送信が滞留しているか | `/admin/backlog` の `queue` | `pending` は送信待ち (受理されたか分からずに再送を待つ行を含む)、`sending` は送信中か、送信の結果の保存を待っている件数、`failed` は直近の送信に失敗して再試行を待つ件数である。送信中にプロセスが停止した行は、最後の更新から 2 分が過ぎた後の再試行で `pending` へ戻る |
 | rate limit に余裕があるか | `/admin/observations` の `rateLimitLimit`、`rateLimitRemaining`、`rateLimitResetAt` | 上限は応答ヘッダから取るので `rateLimitLimit` を見る。`rateLimitRemaining` が `AdaptivePollScheduler` の予約枠 100 に近づくとポーリングが止まるので、そこまでの余裕で判断する |
 | 監視対象が分担できているか | `/admin/metrics` の `receivers[].internalPoll.targets` | どの対象も原則 2 台に載る。受信 2 台以下では全員が全対象を持つ。担当がゼロになる受信には認証確認用に 1 件を足すため、対象が受信より少ない構成では 3 台以上に載る対象が出る。X に 3 回続けて拒否された受信がいると、残りの受信はその受信を除いて分け直し、その受信の担当も重ねて持つ。拒否された受信自身の担当は変わらず、成功が 1 回返れば重ねた分は外れる |
@@ -180,7 +180,7 @@ bun run cli admin /admin/logs "level=warn&lines=100"
 - `routes[].kinds` が投稿の種別を許していない。内部 GraphQL の種別は観測の `typesJson` で決まる。Web Push は通知を起こした投稿の ID が URL の投稿と違えばリポストとし 、同じか通知にその ID が無ければ投稿 1 件を取得して通常投稿か引用かを決める。監視対象が決まった後のその取得に失敗すると通常投稿と引用の両方とみなし、どちらかを許す投稿先には送る。
 - `routes[].mediaFilter` が `photo` で、投稿に画像が無いか、画像の有無を判定できなかった。
 - 投稿時刻が `routes[].createdAt` より前である。比べる時刻は配信に使った ID のもので、リポストならリポスト自体の時刻になる。内部 GraphQL は観測の `createdAt` を使い、無いときと Web Push では `postIds[].postedAt` を使う。
-- 停止中投稿の補完で、観測の `createdAt` が `/admin/backlog` の `notBefore` より前か、`createdAt` が無い。補完のこの判定は投稿 ID の時刻で補わない。
+- 取得が途切れた間の投稿の補完で、観測の `createdAt` が `/admin/backlog` の `notBefore` (秒に切り捨てて比べる) より前か、`createdAt` が無い。補完のこの判定は投稿 ID の時刻で補わない。
 
 `/admin/metrics` の `delivery.filtered` 系カウンタは、種別とメディアで弾いた件数のうち初出の分だけを数える。
 投稿時刻と `enabled` で弾いた分は数えないので、カウンタが増えていないことは弾かれていない証拠にならない。

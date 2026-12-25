@@ -1,7 +1,5 @@
 import type { Database } from "bun:sqlite";
 
-import { xSnowflakeTimestampMs } from "../../x/snowflake";
-
 export type BacklogState = "pending" | "complete";
 
 /**
@@ -77,7 +75,7 @@ function classifyBacklogPage(progress: BacklogProgress, page: BacklogPage): stri
   }
   // 履歴の末尾で X は固定投稿だけのページと、数値を 1 ずつ変えた Bottom カーソルを返し続ける。
   // カーソルの一致では循環を検出できないため、ページの中身で終端を判定する。
-  // 判別できないエントリがあれば末尾とも古いとも決めない。停止中の投稿かもしれないため。
+  // 判別できないエントリがあれば末尾とも古いとも決めない。取得が途切れた間の投稿かもしれないため。
   if (!page.hasUnknownEntries) {
     if (page.unpinnedPostTimesMs.length === 0) return "timeline_exhausted";
     const notBeforeMs = new Date(progress.notBefore).getTime();
@@ -88,49 +86,71 @@ function classifyBacklogPage(progress: BacklogProgress, page: BacklogPage): stri
   return progress.pagesFetched + 1 >= BACKLOG_PAGE_LIMIT ? "page_limit_reached" : "page_saved";
 }
 
-type StartupInitialization =
-  /** `coveredUntil` は、起動の前の最後の正常な通常取得の時刻。 */
-  { state: "awaiting_latest"; coveredUntil: string | null } | { state: "complete" };
+/** プロセス内で、どこまで取得したかを対象ごとに持つ。 */
+type Coverage =
+  /** 起動の後、まだ通常取得に成功していない。`until` は、起動の前の最後の正常な通常取得の時刻。 */
+  | { phase: "awaiting_latest"; until: string | null }
+  /**
+   * `until` までの投稿は、取得したか、途中の補完が残している。
+   * `ownRegularPostIds` は、`until` の取得で見えた投稿。
+   */
+  | { phase: "running"; until: string; ownRegularPostIds: readonly string[] };
 
-/** 起動後に成功した通常取得のページ。 */
+/** 成功した通常取得のページ。 */
 interface LatestPage {
+  fetchedAt: string;
   bottomCursor: string | null;
-  /** 監視対象本人の通常エントリ。 */
+  /** このページが、監視対象本人の投稿をどの時刻までさかのぼって含むか。本人の投稿が無ければ null。 */
+  reachesBackToMs: number | null;
+  /** 監視対象本人の投稿。固定投稿と会話のモジュールの投稿を除く。 */
   ownRegularPostIds: readonly string[];
 }
 
 export class BacklogRepository {
-  private readonly startupInitialization = new Map<number, StartupInitialization>();
+  private readonly coverage = new Map<number, Coverage>();
 
   constructor(private readonly db: Database) {}
 
-  /** 同じプロセス内の collector 群で、対象ごとの起動時初期化を共有する。 */
-  prepareForStartup(targetId: number): boolean {
-    const existing = this.get(targetId);
-    if (existing === null) this.startupInitialization.delete(targetId);
-    const initialization = this.startupInitialization.get(targetId);
-    if (initialization !== undefined) return initialization.state === "awaiting_latest";
+  /** 起動の後、対象ごとに 1 回だけ補完の境界を決める。同じプロセス内の collector 群で共有する。 */
+  prepareForStartup(targetId: number): void {
+    if (this.get(targetId) === null) this.coverage.delete(targetId);
+    if (this.coverage.has(targetId)) return;
     const now = new Date().toISOString();
     const progress = this.ensure(targetId, now);
-    if (progress === null) return false;
+    if (progress === null) return;
     const covered = this.findBaseline(targetId, progress.notBefore, now, false);
-    this.startupInitialization.set(targetId, {
-      state: "awaiting_latest",
-      coveredUntil: covered?.fetchedAt ?? null,
-    });
-    return true;
+    this.coverage.set(targetId, { phase: "awaiting_latest", until: covered?.fetchedAt ?? null });
   }
 
-  /** 複数 collector の通常取得が重なっても、補完開始位置を確定するのは、決められるページが最初に届いた 1 回だけである。 */
-  startFromLatestOnce(targetId: number, page: LatestPage, now: string): void {
-    const initialization = this.startupInitialization.get(targetId);
-    if (initialization?.state !== "awaiting_latest") return;
-    const restart = !reachesBackTo(page, initialization.coveredUntil);
-    this.startFromLatest(targetId, page.bottomCursor, now, restart);
-    // 補完し直す位置が分からないだけなので、済みにせず、次の通常取得で決め直す。
-    const undecided = restart && page.bottomCursor === null;
-    if (undecided && typeof this.get(targetId)?.nextCursor === "string") return;
-    this.startupInitialization.set(targetId, { state: "complete" });
+  /** 起動の後の最初の通常取得か、前に取得した所まで届かない通常取得なら、そのページから補完を始める。 */
+  recordLatest(targetId: number, page: LatestPage, now: string): void {
+    const coverage = this.coverage.get(targetId);
+    if (coverage === undefined) return;
+    // 本人の投稿が無いページでは、届いていないとみなす。補完し直しても、送信済みの投稿は重複排除で送られない。
+    const joined =
+      coverage.until !== null &&
+      page.reachesBackToMs !== null &&
+      page.reachesBackToMs < new Date(coverage.until).getTime();
+    if (coverage.phase === "awaiting_latest") {
+      const restart = !joined;
+      this.startFromLatest(targetId, page.bottomCursor, now, restart);
+      // 補完し直す位置が分からないだけなので、済みにせず、次の通常取得で決め直す。
+      const undecided = restart && page.bottomCursor === null;
+      if (undecided && typeof this.get(targetId)?.nextCursor === "string") return;
+    } else if (!joined) {
+      // 本人の投稿が無いページと、補完を始める位置が分からないページでは `until` を進めず、次の通常取得で決め直す。
+      // 投稿が無い監視対象で補完を始めると、通常取得のたびに繰り返す。
+      if (page.bottomCursor === null || page.reachesBackToMs === null) return;
+      this.moveBoundary(targetId, coverage.until, coverage.ownRegularPostIds, now);
+      this.startFromLatest(targetId, page.bottomCursor, now, true);
+    } else if (page.fetchedAt < coverage.until) {
+      return;
+    }
+    this.coverage.set(targetId, {
+      phase: "running",
+      until: page.fetchedAt,
+      ownRegularPostIds: page.ownRegularPostIds,
+    });
   }
 
   /**
@@ -217,22 +237,27 @@ export class BacklogRepository {
         now,
       });
     if (existing !== null) {
-      this.db
-        .query(
-          `UPDATE backlog_progress
-           SET not_before = $notBefore, known_post_ids_json = $knownPostIdsJson,
-               seen_cursors_json = '[]', pages_fetched = 0, last_stop_reason = NULL,
-               lease_receiver_id = NULL, lease_until = NULL, updated_at = $now
-           WHERE target_id = $targetId AND state = 'complete'`,
-        )
-        .run({
-          targetId,
-          notBefore: baseline?.fetchedAt ?? route.createdAt,
-          knownPostIdsJson: JSON.stringify(knownPostIds),
-          now,
-        });
+      this.moveBoundary(targetId, baseline?.fetchedAt ?? route.createdAt, knownPostIds, now);
     }
     return this.get(targetId);
+  }
+
+  /** 途中の補完の境界は動かさない。動かすと、前の境界までに残っている投稿が補完されなくなる。 */
+  private moveBoundary(
+    targetId: number,
+    notBefore: string,
+    knownPostIds: readonly string[],
+    now: string,
+  ): void {
+    this.db
+      .query(
+        `UPDATE backlog_progress
+         SET not_before = $notBefore, known_post_ids_json = $knownPostIdsJson,
+             seen_cursors_json = '[]', pages_fetched = 0, last_stop_reason = NULL,
+             lease_receiver_id = NULL, lease_until = NULL, updated_at = $now
+         WHERE target_id = $targetId AND state = 'complete'`,
+      )
+      .run({ targetId, notBefore, knownPostIdsJson: JSON.stringify(knownPostIds), now });
   }
 
   get(targetId: number): BacklogProgress | null {
@@ -335,19 +360,6 @@ export class BacklogRepository {
       )
       .run({ targetId, receiverId, reason, now });
   }
-}
-
-/**
- * 会話のモジュールの投稿と他人の投稿は、新しい側のページにも古いものが混ざりうるので数えない。
- * 判定できないときは、届いていないとみなす。補完し直しても、送信済みの投稿は重複排除で送られない。
- */
-function reachesBackTo(page: LatestPage, coveredUntil: string | null): boolean {
-  if (coveredUntil === null) return false;
-  const coveredUntilMs = new Date(coveredUntil).getTime();
-  return page.ownRegularPostIds.some((postId) => {
-    const postedAtMs = xSnowflakeTimestampMs(postId);
-    return postedAtMs !== null && postedAtMs < coveredUntilMs;
-  });
 }
 
 function toProgress(row: RawBacklogProgress): BacklogProgress {

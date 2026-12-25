@@ -164,6 +164,7 @@ describe("X 内部 GraphQL", () => {
       bottomCursor: "cursor-2",
       regularPostIds: ["2"],
       unpinnedPostIds: ["2", "1", "0"],
+      entryPostIds: [["2"], ["1", "0"]],
       hasUnknownEntries: false,
     });
     expect(extractTimelinePage(payload).posts.map((post) => post.postId)).toEqual([
@@ -221,7 +222,11 @@ describe("X 内部 GraphQL", () => {
           moduleItems: [{ entryId: "profile-conversation-2-tweet-125", item: { itemContent: {} } }],
         },
       ]),
-    ).toMatchObject({ unpinnedPostIds: ["124", "123", "125"], hasUnknownEntries: false });
+    ).toMatchObject({
+      unpinnedPostIds: ["124", "123", "125"],
+      entryPostIds: [["124"], ["123"]],
+      hasUnknownEntries: false,
+    });
     expect(
       timelinePage([
         pin,
@@ -579,6 +584,7 @@ describe("X 内部 GraphQL", () => {
     expect(await client.fetchUserTweetsAndReplies(target, "cursor-1")).toMatchObject({
       parseError: null,
       unpinnedPostIds: ["2"],
+      entryPostIds: [["2"]],
       hasUnknownEntries: false,
     });
     expect(await client.fetchUserTweetsAndReplies(target, "cursor-2")).toMatchObject({
