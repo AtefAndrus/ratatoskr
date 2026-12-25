@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import { BACKLOG_PAGE_LIMIT } from "../src/db/repositories/backlog";
 import { applyMigrations } from "../src/db/schema";
@@ -987,6 +987,64 @@ describe("動いている間に途切れた取得の補完", () => {
         pagesFetched: 2,
       });
     } finally {
+      context.db.close();
+    }
+  });
+
+  test("キューへの投入に失敗した通常取得は取得済みとみなさず、次に途切れたら、その前から補完する", async () => {
+    const context = createTestContext();
+    const targetId = addTarget(context, { userId: "42", handle: "example" });
+    context.routes.add({ targetId, guildId: "g", channelId: "c" });
+    setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
+    const enqueueBatch = spyOn(context.deliveries, "enqueueBatch");
+    try {
+      const latest = (at: string, posted: string): InternalTimelineFetchResult => {
+        const { postId } = postAt(postIdAt(time(posted)), time(posted));
+        return {
+          ...page([postAt(postId, time(posted))], `from-${at}`, [postId]),
+          fetchedAt: time(at),
+        };
+      };
+      const results = [
+        latest("01:00", "00:50"),
+        latest("02:00", "01:50"),
+        latest("03:00", "02:50"),
+      ];
+      const controller = new AbortController();
+      let polls = 0;
+      const collector = new InternalPollCollector({
+        receiverId: addReceiver(context),
+        receiverLabel: "receiver-a",
+        client: {
+          async fetchUserTweetsAndReplies(_target, cursor) {
+            if (cursor !== undefined) return page([], null, []);
+            polls += 1;
+            if (polls === 2) {
+              enqueueBatch.mockImplementationOnce(() => {
+                throw new Error("database is locked");
+              });
+            }
+            if (polls === results.length) controller.abort();
+            return results[polls - 1]!;
+          },
+        },
+        targets: context.targets,
+        observations: context.observations,
+        backlog: context.backlog,
+        delivery: new DeliveryService(context.routes, context.deliveries, createRecordingSender()),
+        selectTargets: (targets) => targets,
+        scheduler: fastScheduler(),
+      });
+
+      await collector.run(controller.signal);
+
+      expect(context.backlog.get(targetId)).toMatchObject({
+        state: "pending",
+        nextCursor: "from-03:00",
+        notBefore: time("01:00"),
+      });
+    } finally {
+      enqueueBatch.mockRestore();
       context.db.close();
     }
   });
