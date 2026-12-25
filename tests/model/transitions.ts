@@ -53,6 +53,9 @@ export async function loadPaths(): Promise<{ transitions: Transition[]; paths: T
   };
 }
 
+/** 道筋を延ばすとき、通過済みの遷移を続けて挟んでよい数。挟まないと道筋が増え、初期状態からの再生を繰り返す分だけ遅くなる。 */
+const MAX_COVERED_HOPS = 4;
+
 /**
  * すべての遷移を 1 回以上通る、初期状態からの道筋の一覧を作る。
  * 初期状態は、TLC が最初に展開する状態である。
@@ -84,15 +87,33 @@ export function coveringPaths(transitions: readonly Transition[]): Transition[][
       path.unshift(step);
       state = step.from;
     }
-    let next: Transition | undefined = start;
+    let next: Transition[] | undefined = [start];
     while (next !== undefined) {
-      path.push(next);
-      next = outgoing.get(next.to)?.find((candidate) => {
-        return uncovered.has(candidate) && !path.includes(candidate);
-      });
+      path.push(...next);
+      for (const transition of next) uncovered.delete(transition);
+      next = nearestUncovered(next.at(-1)!.to, outgoing, uncovered);
     }
     for (const transition of path) uncovered.delete(transition);
     paths.push(path);
   }
   return paths;
+}
+
+/** まだ通っていない遷移のうち、いちばん近いものまでの道筋。 */
+function nearestUncovered(
+  from: string,
+  outgoing: ReadonlyMap<string, readonly Transition[]>,
+  uncovered: ReadonlySet<Transition>,
+): Transition[] | undefined {
+  const seen = new Set([from]);
+  const queue: Array<{ state: string; hops: Transition[] }> = [{ state: from, hops: [] }];
+  for (const { state, hops } of queue) {
+    for (const transition of outgoing.get(state) ?? []) {
+      if (uncovered.has(transition)) return [...hops, transition];
+      if (hops.length === MAX_COVERED_HOPS || seen.has(transition.to)) continue;
+      seen.add(transition.to);
+      queue.push({ state: transition.to, hops: [...hops, transition] });
+    }
+  }
+  return undefined;
 }

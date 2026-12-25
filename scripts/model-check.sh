@@ -2,7 +2,7 @@
 # formal/ のモデルを TLC で検査し、モデルの遷移を実際のコードで再生して照合する。使い方と結果の読み方は docs/verification.md にある。
 set -euo pipefail
 
-[ $# -le 1 ] || { echo "渡せるモデルの名前は 1 つだけである" >&2; exit 1; }
+[ $# -le 2 ] || { echo "使い方: scripts/model-check.sh [<モデル> [tlc|conform]]" >&2; exit 1; }
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 readonly root=$PWD
@@ -122,13 +122,15 @@ check() {
 pids=()
 while read -r spec overrides expected; do
   [ -n "$spec" ] || continue
-  [ "$spec" = "${1:-$spec}" ] || continue
+  kind=tlc
+  [ "$expected" != conform ] || kind=conform
+  [ "$spec $kind" = "${1:-$spec} ${2:-$kind}" ] || continue
   while [ "$(jobs -rp | wc -l)" -ge 4 ]; do sleep 0.1; done
   (check "$spec" "$overrides" "$expected") >"$work/${#pids[@]}.result" 2>&1 &
   pids+=($!)
 done <<<"$expectations"
 
-[ "${#pids[@]}" -gt 0 ] || { echo "モデル $1 が無い" >&2; exit 1; }
+[ "${#pids[@]}" -gt 0 ] || { echo "$* に当たる検査が無い" >&2; exit 1; }
 failed=0
 for index in "${!pids[@]}"; do
   wait "${pids[$index]}" || failed=1

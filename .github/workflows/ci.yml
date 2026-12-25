@@ -80,11 +80,11 @@ jobs:
   # Java は ubuntu-latest に入っているものを使う。
   model-check:
     strategy:
-      # 片方が失敗しても、もう片方の結果を出す。
+      # 1 つが失敗しても、ほかの結果を出す。
       fail-fast: false
       matrix:
         # scripts/model-check.sh の一覧にあるモデルをすべて並べる。
-        spec: [Delivery, Backlog]
+        check: [Delivery, Backlog tlc, Backlog conform]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,7 +95,7 @@ jobs:
           version: "2026.12.10"
           install_args: bun
       - run: bun install --frozen-lockfile
-      - run: bun run model:check ${{ matrix.spec }}
+      - run: bun run model:check ${{ matrix.check }}
 
   # ブランチ保護は単一の必須チェック名 "ci" を要求する。ジョブを増減しても保護設定を触らずに済むよう、
   # ここで全ジョブの結果を 1 つに束ねる。
