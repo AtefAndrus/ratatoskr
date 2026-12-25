@@ -121,7 +121,7 @@ describe.skipIf(!supportsNoLazyFetch)("release-publish.sh の sync_local", () =>
       }
       const before = stateOf(release.repo);
 
-      expect(await syncLocal(release)).toContain("設定に hook か filter がある");
+      expect(await syncLocal(release)).toContain(`(${Object.keys(settings).join(" ")})`);
       expect(existsSync(marker)).toBe(false);
       expect(stateOf(release.repo)).toEqual(before);
     } finally {
@@ -129,15 +129,21 @@ describe.skipIf(!supportsNoLazyFetch)("release-publish.sh の sync_local", () =>
     }
   });
 
-  test("hook が利用者の設定にだけあれば、手元を揃える", async () => {
+  test("hook が利用者の設定にだけあれば、止めずに手元を揃える", async () => {
     const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
     try {
       const release = prepareRelease(dir);
       const settings = join(dir, "gitconfig");
       git(dir, ["config", "--file", settings, "hook.own.event", "reference-transaction"]);
-      git(dir, ["config", "--file", settings, "hook.own.command", "true"]);
+      const marker = join(dir, "ran");
+      git(dir, ["config", "--file", settings, "hook.own.command", `touch '${marker}'`]);
+      // 設定で足す hook を知らない古い git では、どこでも動かない
+      git(release.repo, ["update-ref", "refs/probe", "HEAD"], ["-c", `include.path=${settings}`]);
+      const runs = existsSync(marker);
+      rmSync(marker, { force: true });
 
       expect(await syncLocal(release, { userConfig: settings })).toBe("");
+      expect(existsSync(marker)).toBe(runs);
       expect(stateOf(release.repo)).toEqual(syncedState(release));
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -236,6 +242,7 @@ async function syncLocal(
   }
   // ページャーは端末でだけ動くので、端末につないで動かす
   let output = "";
+  const decoder = new TextDecoder();
   const closed = Promise.withResolvers<void>();
   const child = Bun.spawn(
     ["bash", "-c", `set -euo pipefail\n${functions}\nsync_local "$1" "$2"`, "sync", commit, base],
@@ -249,7 +256,7 @@ async function syncLocal(
       },
       terminal: {
         data: (_terminal, chunk) => {
-          output += new TextDecoder().decode(chunk);
+          output += decoder.decode(chunk, { stream: true });
         },
         exit: () => closed.resolve(),
       },

@@ -86,8 +86,9 @@ sync_local() {
   # lfs.extension は、~/.gitconfig にある Git LFS の filter が、リポジトリの設定からも読んで実行する。
   local commands
   commands=$("${lg[@]}" config --show-scope --name-only --get-regexp '^(hook|filter|lfs\.extension)\.' || true)
-  if grep -qE '^(local|worktree)[[:space:]]' <<<"$commands"; then
-    echo "release-publish: リポジトリの設定に hook か filter があるので、ローカルへ反映しない。揃える git でもそのコマンドが動くので、先に設定を確認し、問題が無ければ $recovery で揃える。" >&2
+  commands=$(awk -F '\t' '$1 == "local" || $1 == "worktree" { printf " %s", $2 }' <<<"$commands")
+  if [ -n "$commands" ]; then
+    echo "release-publish: リポジトリの設定にコマンドを実行するもの (${commands# }) があるので、ローカルへ反映しない。揃える git でも動くので、先に設定を確認し、問題が無ければ $recovery で揃える。" >&2
     return 0
   fi
 
