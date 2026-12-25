@@ -31,7 +31,6 @@ fi
 # 期待する結果は、違反が無い (pass)、性質の名前 (その性質だけを検査して、違反すること)、
 # safety (時相の性質を除いて、違反が無いこと)、conform (違反が無く、出力した遷移がコードと一致すること) のどれかである。
 # 4 つずつ並べて実行するので、長くかかるものを先に書く。
-# モデルを足すときは、.github/workflows/ci.yml の model-check の matrix にも足す。
 readonly expectations="
 Delivery -                          pass
 Backlog  MaxPosts=8                 pass
@@ -119,11 +118,18 @@ check() {
   fi
 }
 
+# CI は matrix の引数に当たる検査だけを実行するので、足し忘れると検査されないまま成功する。
+matrix=$(sed -n 's/^ *check: \[\(.*\)\]$/, \1,/p' .github/workflows/ci.yml)
+
 pids=()
 while read -r spec overrides expected; do
   [ -n "$spec" ] || continue
   kind=tlc
   [ "$expected" != conform ] || kind=conform
+  case $matrix in
+    *", $spec,"* | *", $spec $kind,"*) ;;
+    *) echo "$spec $kind が .github/workflows/ci.yml の matrix に無い" >&2; exit 1 ;;
+  esac
   [ "$spec $kind" = "${1:-$spec} ${2:-$kind}" ] || continue
   while [ "$(jobs -rp | wc -l)" -ge 4 ]; do sleep 0.1; done
   (check "$spec" "$overrides" "$expected") >"$work/${#pids[@]}.result" 2>&1 &
