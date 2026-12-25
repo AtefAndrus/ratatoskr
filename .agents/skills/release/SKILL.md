@@ -89,8 +89,9 @@ main の ruleset は必須ステータスチェックを課すが Admin ロー�
 
 1. スクリプトが最後に出力した Release の URL を開ける: `gh release view v<version>`
 2. イメージ公開の workflow が成功し、GHCR に `v<version>` のタグがある。
-   リリースコミットの Release の実行を `gh run list --workflow publish-image.yml --event release --commit "$(gh api repos/AtefAndrus/ratatoskr/commits/v<version> --jq .sha)" --json databaseId,status,conclusion` で探し、`gh run watch <databaseId> --exit-status` で終わるまで待つ。
+   リリースコミットの Release の実行を `sha=$(gh api repos/AtefAndrus/ratatoskr/commits/v<version> --jq .sha) && gh run list --workflow publish-image.yml --event release --commit "${sha:?}" --json databaseId,status,conclusion` で探し、`gh run watch <databaseId> --exit-status` で終わるまで待つ。
    `--event release` で絞るのは、同じコミットの手動実行 (コミットの SHA のタグだけを付ける) を取り違えないためである。
+   `--commit` に空の文字列を渡すと絞り込まれず、過去のリリースの実行が返る。
    公開直後は実行が一覧に出るまで数秒かかり、`-L 1` で最新の実行を見ると前回の成功を今回のものと取り違える。空の一覧はまだ始まっていないことを示し、成功を示さない。
    成功したら、タグの digest を読む。
 
