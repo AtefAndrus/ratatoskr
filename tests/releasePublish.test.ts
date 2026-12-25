@@ -104,22 +104,41 @@ describe.skipIf(!supportsNoLazyFetch)("release-publish.sh の sync_local", () =>
   });
 
   test.each([
-    ["hook", { "hook.planted.event": "reference-transaction", "hook.planted.command": "touch" }],
-    ["filter", { "filter.planted.clean": "touch" }],
-  ])("手元の設定に %s があれば、何も変えずに知らせる", async (_name, settings) => {
+    ["--local", { "hook.planted.event": "reference-transaction", "hook.planted.command": "touch" }],
+    ["--local", { "filter.planted.clean": "touch" }],
+    ["--local", { "lfs.extension.planted.clean": "touch" }],
+    ["--worktree", { "filter.planted.clean": "touch" }],
+  ])("手元の設定 (%s) に %o があれば、何も変えずに知らせる", async (scope, settings) => {
     const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
     try {
       const release = prepareRelease(dir);
       const marker = join(dir, "ran");
       writeFileSync(join(release.repo, ".git/info/attributes"), "* filter=planted\n");
+      git(release.repo, ["config", "extensions.worktreeConfig", "true"]);
       for (const [key, value] of Object.entries(settings)) {
-        git(release.repo, ["config", key, value === "touch" ? `touch '${marker}'` : value]);
+        const command = value === "touch" ? `touch '${marker}'` : value;
+        git(release.repo, ["config", scope, key, command]);
       }
       const before = stateOf(release.repo);
 
       expect(await syncLocal(release)).toContain("設定に hook か filter がある");
       expect(existsSync(marker)).toBe(false);
       expect(stateOf(release.repo)).toEqual(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("hook が利用者の設定にだけあれば、手元を揃える", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
+    try {
+      const release = prepareRelease(dir);
+      const settings = join(dir, "gitconfig");
+      git(dir, ["config", "--file", settings, "hook.own.event", "reference-transaction"]);
+      git(dir, ["config", "--file", settings, "hook.own.command", "true"]);
+
+      expect(await syncLocal(release, { userConfig: settings })).toBe("");
+      expect(stateOf(release.repo)).toEqual(syncedState(release));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -206,7 +225,7 @@ function plantCommands(dir: string, repo: string): string[] {
 /** スクリプトの `sync_local` をそのまま動かし、表示した文を返す。`guarded: false` では守りを外す。 */
 async function syncLocal(
   { repo, work, base, commit }: Release,
-  { guarded = true }: { guarded?: boolean } = {},
+  { guarded = true, userConfig }: { guarded?: boolean; userConfig?: string } = {},
 ): Promise<string> {
   const script = await Bun.file(SCRIPT).text();
   let functions = ["g", "sync_local"]
@@ -221,7 +240,13 @@ async function syncLocal(
   const child = Bun.spawn(
     ["bash", "-c", `set -euo pipefail\n${functions}\nsync_local "$1" "$2"`, "sync", commit, base],
     {
-      env: { ...gitEnvironment(), repo_root: repo, work, tag: "v1.0.0" },
+      env: {
+        ...gitEnvironment(),
+        ...(userConfig === undefined ? {} : { GIT_CONFIG_GLOBAL: userConfig }),
+        repo_root: repo,
+        work,
+        tag: "v1.0.0",
+      },
       terminal: {
         data: (_terminal, chunk) => {
           output += new TextDecoder().decode(chunk);
