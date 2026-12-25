@@ -53,18 +53,6 @@ const supportsNoLazyFetch =
   Bun.spawnSync(["git", "--no-lazy-fetch", "version"], { stdout: "ignore", stderr: "ignore" })
     .exitCode === 0;
 
-// 設定の hook.<名前>.command は、git 2.54 で入った
-const supportsConfiguredHooks =
-  git(".", [
-    "-c",
-    "hook.probe.event=post-index-change",
-    "-c",
-    "hook.probe.command=true",
-    "hook",
-    "list",
-    "post-index-change",
-  ]) === "probe";
-
 describe.skipIf(!supportsNoLazyFetch)("release-publish.sh の sync_local", () => {
   test("origin を promisor remote にされても、欠けた追跡ブランチの祖先判定で remote のコマンドを実行しない", async () => {
     const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
@@ -191,12 +179,11 @@ function plantCommands(dir: string, repo: string): string[] {
   git(repo, ["config", "core.fsmonitor", join(dir, "fsmonitor")]);
   git(repo, ["config", "filter.planted.clean", `${touch("filter")}; cat`]);
   writeFileSync(join(repo, ".git/info/attributes"), "package.json filter=planted\n");
-  if (supportsConfiguredHooks) {
-    for (const event of ["reference-transaction", "post-index-change"]) {
-      git(repo, ["config", `hook.on-${event}.event`, event]);
-      git(repo, ["config", `hook.on-${event}.command`, touch(event)]);
-      names.push(event);
-    }
+  for (const event of ["reference-transaction", "post-index-change"]) {
+    git(repo, ["config", `hook.on-${event}.event`, event]);
+    git(repo, ["config", `hook.on-${event}.command`, touch(event)]);
+    // 設定で足す hook は git 2.54 で入ったので、それより古い git では動かない
+    if (git(repo, ["hook", "list", event]).split("\n").includes(`on-${event}`)) names.push(event);
   }
   return names.map((name) => join(dir, `ran-${name}`));
 }
