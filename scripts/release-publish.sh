@@ -81,11 +81,12 @@ sync_local() {
   # mixed reset は作業ツリーに触れないので、準備したファイルや再実行までに加えた編集を失わない
   local recovery="main 上で git fetch --tags origin main && git reset refs/remotes/origin/main (作業ツリーは変わらず、stage だけが解除される)"
   # core.hooksPath は、設定の hook.<名前>.command で足した hook を止めない。hook.<イベント>.enabled=false で止めないのは、
-  # 利用者が ~/.gitconfig に置いた hook まで止めるため。
-  local configured_hooks
-  configured_hooks=$("${lg[@]}" config --show-scope --name-only --get-regexp '^hook\.' || true)
-  if grep -qE '^(local|worktree)[[:space:]]' <<<"$configured_hooks"; then
-    echo "release-publish: リポジトリの設定に hook があるので、ローカルへ反映しない。設定を確認し、$recovery で揃える。" >&2
+  # 利用者が ~/.gitconfig に置いた hook まで止めるため。filter の clean は、git が index を書き出すときにも、
+  # 更新時刻が index より新しいファイルを比べるために動き、これを止めるオプションは無い。
+  local commands
+  commands=$("${lg[@]}" config --show-scope --name-only --get-regexp '^(hook|filter)\.' || true)
+  if grep -qE '^(local|worktree)[[:space:]]' <<<"$commands"; then
+    echo "release-publish: リポジトリの設定に hook か filter があるので、ローカルへ反映しない。設定を確認し、$recovery で揃える。" >&2
     return 0
   fi
 
@@ -141,8 +142,7 @@ sync_local() {
     fi
     # blob だけでなくモードと stage 番号も比べ、実行権限の変更や競合中のエントリを残す
     [ "$entry" = "100644 $(g rev-parse "$base:$file") 0	$file" ] || continue
-    # index の更新に続けて作業ツリーと比べると、設定の filter.<名前>.clean が動く
-    "${lg[@]}" reset --quiet --no-refresh -- "$file" ||
+    "${lg[@]}" reset --quiet -- "$file" ||
       echo "release-publish: $file の index を揃えられなかった。git reset -- $file で揃える (作業ツリーは変わらない)。" >&2
   done
 }

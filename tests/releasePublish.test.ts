@@ -103,16 +103,21 @@ describe.skipIf(!supportsNoLazyFetch)("release-publish.sh の sync_local", () =>
     }
   });
 
-  test("手元の設定に hook があれば、何も変えずに知らせる", async () => {
+  test.each([
+    ["hook", { "hook.planted.event": "reference-transaction", "hook.planted.command": "touch" }],
+    ["filter", { "filter.planted.clean": "touch" }],
+  ])("手元の設定に %s があれば、何も変えずに知らせる", async (_name, settings) => {
     const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
     try {
       const release = prepareRelease(dir);
       const marker = join(dir, "ran");
-      git(release.repo, ["config", "hook.planted.event", "reference-transaction"]);
-      git(release.repo, ["config", "hook.planted.command", `touch '${marker}'`]);
+      writeFileSync(join(release.repo, ".git/info/attributes"), "* filter=planted\n");
+      for (const [key, value] of Object.entries(settings)) {
+        git(release.repo, ["config", key, value === "touch" ? `touch '${marker}'` : value]);
+      }
       const before = stateOf(release.repo);
 
-      expect(await syncLocal(release)).toContain("設定に hook がある");
+      expect(await syncLocal(release)).toContain("設定に hook か filter がある");
       expect(existsSync(marker)).toBe(false);
       expect(stateOf(release.repo)).toEqual(before);
     } finally {
@@ -181,7 +186,7 @@ function prepareRelease(dir: string): Release {
 
 /** 手元のリポジトリを揃える間に git が実行しうるコマンドを設定に仕掛け、実行されたときに作られるファイルを返す。 */
 function plantCommands(dir: string, repo: string): string[] {
-  const names = ["hooks-path", "fsmonitor", "filter", "pager"];
+  const names = ["hooks-path", "fsmonitor", "pager"];
   const touch = (name: string): string => `touch '${join(dir, `ran-${name}`)}'`;
   const hooks = join(dir, "hooks");
   mkdirSync(hooks);
@@ -194,8 +199,6 @@ function plantCommands(dir: string, repo: string): string[] {
   }
   git(repo, ["config", "core.hooksPath", hooks]);
   git(repo, ["config", "core.fsmonitor", join(dir, "fsmonitor")]);
-  git(repo, ["config", "filter.planted.clean", `${touch("filter")}; cat`]);
-  writeFileSync(join(repo, ".git/info/attributes"), "package.json filter=planted\n");
   git(repo, ["config", "pager.update-ref", `${touch("pager")}; cat`]);
   return names.map((name) => join(dir, `ran-${name}`));
 }
@@ -210,12 +213,11 @@ async function syncLocal(
     .map((name) => new RegExp(`^${name}\\(\\) \\{\\n[^]*?^\\}$`, "m").exec(script)?.[0])
     .join("\n");
   if (!guarded) {
-    functions = functions
-      .replace(/local lg=\([^)]*\)/, 'local lg=(git -C "$repo_root")')
-      .replace(" --no-refresh", "");
+    functions = functions.replace(/local lg=\([^)]*\)/, 'local lg=(git -C "$repo_root")');
   }
   // ページャーは端末でだけ動くので、端末につないで動かす
   let output = "";
+  const closed = Promise.withResolvers<void>();
   const child = Bun.spawn(
     ["bash", "-c", `set -euo pipefail\n${functions}\nsync_local "$1" "$2"`, "sync", commit, base],
     {
@@ -224,10 +226,12 @@ async function syncLocal(
         data: (_terminal, chunk) => {
           output += new TextDecoder().decode(chunk);
         },
+        exit: () => closed.resolve(),
       },
     },
   );
   await child.exited;
+  await closed.promise;
   child.terminal?.close();
   return output;
 }
