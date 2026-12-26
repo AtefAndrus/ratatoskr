@@ -54,11 +54,13 @@ function issueSubscriptions() {
  * 尽きた後の受信が始まるか、X への登録が失敗したら、停止を指示する。
  * どちらも起きない壊れ方や、停止に応じない壊れ方で差し替えを残すと、別のテストまで落ちる。
  * そのため、1 秒で停止を指示し、2 秒で待つのをやめる。
+ * `registrationStatus` に配列を渡すと、登録の失敗では止めず、再試行を待てるように期限を延ばす。
  */
 async function supervise(
   context: TestContext,
   listens: Error[],
   registrationStatus: number | number[] = 200,
+  onRequest: (pushRegisteredAt: string | null | undefined) => void = () => undefined,
 ): Promise<{
   uaids: string[];
   outcomes: string[];
@@ -80,6 +82,7 @@ async function supervise(
     issueSubscriptions(),
     spyOn(globalThis, "fetch").mockImplementation((async (_input: unknown, init: RequestInit) => {
       requestSignals.push(init.signal);
+      onRequest(supervisor.statuses()[0]?.pushRegisteredAt);
       return new Response("{}", {
         status:
           typeof registrationStatus === "number"
@@ -361,14 +364,17 @@ describe("ReceiverSupervisor が用意する購読", () => {
     try {
       const id = addSubscribedReceiver(context);
       context.receivers.markPushRegistered(id, "2026-01-01T00:00:00.000Z");
+      const statusesAtRequest: Array<string | null | undefined> = [];
       const running = supervise(
         context,
         [new autopush.AutopushUaidChangedError("other")],
         [500, 200],
+        (pushRegisteredAt) => statusesAtRequest.push(pushRegisteredAt),
       );
       await advanceTimers(303000);
       const result = await running;
       expect(result.requestsStopped).toHaveLength(2);
+      expect(statusesAtRequest).toEqual(["2026-01-01T00:00:00.000Z", null]);
       expect(result.uaids).toEqual(["uaid", "uaid-1"]);
       expect(result.registeredAt).toEqual(context.receivers.getById(id)?.push?.registeredAt);
     } finally {

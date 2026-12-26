@@ -199,6 +199,7 @@ export class DeliveryService {
       }
       const postMs = Date.parse(createdAt);
       const snowflakeMs = xSnowflakeTimestampMs(post.postId);
+      // 投稿先の作成時刻を秒に切り捨てて比べると、同じ秒の作成より前の投稿まで送る。
       const comparisonMs =
         snowflakeMs !== null && Math.floor(postMs / 1000) === Math.floor(snowflakeMs / 1000)
           ? snowflakeMs
