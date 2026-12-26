@@ -16,7 +16,7 @@ import { errorText } from "../utils/errorText";
 import { logger } from "../utils/logger";
 import { metrics } from "../utils/metrics";
 import { noteActivity } from "../utils/stallWatch";
-import { createdAtFromPostId } from "../x/snowflake";
+import { createdAtFromPostId, xSnowflakeTimestampMs } from "../x/snowflake";
 
 const DELIVERY_RETRY_INTERVAL_MS = 30_000;
 const SENDING_HEARTBEAT_MS = 30_000;
@@ -193,10 +193,18 @@ export class DeliveryService {
         post.createdAt === undefined
           ? attemptedAt
           : (post.createdAt ?? createdAtFromPostId(post.postId));
-      if (
-        createdAt === null ||
-        new Date(createdAt).getTime() < new Date(route.createdAt).getTime()
-      ) {
+      if (createdAt === null) {
+        filtered += 1;
+        continue;
+      }
+      const postMs = Date.parse(createdAt);
+      const snowflakeMs = xSnowflakeTimestampMs(post.postId);
+      // 投稿先の作成時刻を秒に切り捨てて比べると、同じ秒の作成より前の投稿まで送る。
+      const comparisonMs =
+        snowflakeMs !== null && Math.floor(postMs / 1000) === Math.floor(snowflakeMs / 1000)
+          ? snowflakeMs
+          : postMs;
+      if (comparisonMs < Date.parse(route.createdAt)) {
         filtered += 1;
         continue;
       }

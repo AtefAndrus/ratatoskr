@@ -208,7 +208,7 @@ function addReadyReceiver(context: TestContext, label: string, csrfToken: string
   );
   context.receivers.markPushRegistered(id, "2026-09-05T00:00:00.000Z");
   for (const target of context.targets.listEnabled()) {
-    context.targets.markReceiverConfigured(id, target.id);
+    context.targets.markReceiverConfigured(context.receivers.getById(id)!, target.id);
   }
 }
 

@@ -405,11 +405,36 @@ export class ReceiverSupervisor {
       delivery: this.deps.delivery,
       classifyPost: (postId) => this.postLookups.get(receiverId, client, postId),
     });
+    let renew = false;
     let reconnectDelay = MIN_RECONNECT_DELAY_MS;
     while (!signal.aborted) {
       const receiver = this.deps.receivers.getById(receiverId);
       if (receiver === null || receiver.push === null) return;
       const push = receiver.push;
+      if (renew || push.registeredAt === null) {
+        try {
+          const reprovisioned = await ensurePushSubscription(this.deps, receiver, {
+            renew,
+            signal,
+          });
+          entry.status.pushRegisteredAt = reprovisioned.receiver.push?.registeredAt ?? null;
+          if (reprovisioned.authVerified) {
+            this.recordAuthOutcome(entry, "ok");
+          }
+        } catch (registrationError) {
+          entry.status.pushRegisteredAt =
+            this.deps.receivers.getById(receiverId)?.push?.registeredAt ?? null;
+          entry.status.lastError = errorText(registrationError);
+          logger.error("Re-registration failed", {
+            receiver: receiver.label,
+            error: registrationError,
+          });
+          this.recordAuthOutcome(entry, authOutcomeOfProvisioningError(registrationError));
+          await delay(PROVISION_RETRY_DELAY_MS, undefined, { signal }).catch(() => undefined);
+        }
+        renew = false;
+        continue;
+      }
       try {
         await listenAutopush(
           push.session,
@@ -430,24 +455,7 @@ export class ReceiverSupervisor {
         if (signal.aborted) break;
         if (error instanceof AutopushUaidChangedError) {
           logger.warn("AutoPush UAID changed; re-registering", { receiver: receiver.label });
-          try {
-            const reprovisioned = await ensurePushSubscription(this.deps, receiver, {
-              renew: true,
-              signal,
-            });
-            entry.status.pushRegisteredAt = new Date().toISOString();
-            if (reprovisioned.authVerified) {
-              this.recordAuthOutcome(entry, "ok");
-            }
-          } catch (registrationError) {
-            entry.status.lastError = errorText(registrationError);
-            logger.error("Re-registration failed", {
-              receiver: receiver.label,
-              error: registrationError,
-            });
-            this.recordAuthOutcome(entry, authOutcomeOfProvisioningError(registrationError));
-            await delay(PROVISION_RETRY_DELAY_MS, undefined, { signal }).catch(() => undefined);
-          }
+          renew = true;
           continue;
         }
         metrics.increment("autopush.disconnections");
@@ -478,7 +486,7 @@ export class ReceiverSupervisor {
             signal,
           });
           this.deps.targets.updateNames(target.id, configured);
-          this.deps.targets.markReceiverConfigured(receiverId, target.id);
+          this.deps.targets.markReceiverConfigured(receiver, target.id);
           logger.info("Target configured on receiver", {
             receiver: receiver.label,
             target: target.handle,

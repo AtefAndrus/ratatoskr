@@ -86,7 +86,7 @@ describe("targets", () => {
         displayName: "New",
       });
 
-      context.targets.markReceiverConfigured(receiverA, first.id);
+      context.targets.markReceiverConfigured(context.receivers.getById(receiverA)!, first.id);
       expect(context.targets.listUnconfiguredForReceiver(receiverA)).toEqual([]);
       expect(
         context.targets.listUnconfiguredForReceiver(receiverB).map((target) => target.handle),

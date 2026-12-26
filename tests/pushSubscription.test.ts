@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, jest, spyOn, test } from "bun:test";
 
 import * as autopush from "../src/autopush/client";
 import { AuthFailureTracker } from "../src/services/authFailureTracker";
@@ -8,6 +8,7 @@ import { clearRecentLogs, getRecentLogs } from "../src/utils/logger";
 import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
 import { XPushRegistrationError } from "../src/x/pushRegistration";
 import { addReceiver, createTestContext, type TestContext } from "./helpers/database";
+import { advanceTimers } from "./helpers/timers";
 
 const LOGIN_URL = "https://x.com/i/api/1.1/notifications/settings/login.json";
 
@@ -53,11 +54,13 @@ function issueSubscriptions() {
  * 尽きた後の受信が始まるか、X への登録が失敗したら、停止を指示する。
  * どちらも起きない壊れ方や、停止に応じない壊れ方で差し替えを残すと、別のテストまで落ちる。
  * そのため、1 秒で停止を指示し、2 秒で待つのをやめる。
+ * `registrationStatus` に配列を渡すと、登録の失敗では止めず、再試行を待てるように期限を延ばす。
  */
 async function supervise(
   context: TestContext,
   listens: Error[],
-  registrationStatus = 200,
+  registrationStatus: number | number[] = 200,
+  onRequest: (pushRegisteredAt: string | null | undefined) => void = () => undefined,
 ): Promise<{
   uaids: string[];
   outcomes: string[];
@@ -79,7 +82,13 @@ async function supervise(
     issueSubscriptions(),
     spyOn(globalThis, "fetch").mockImplementation((async (_input: unknown, init: RequestInit) => {
       requestSignals.push(init.signal);
-      return new Response("{}", { status: registrationStatus });
+      onRequest(supervisor.statuses()[0]?.pushRegisteredAt);
+      return new Response("{}", {
+        status:
+          typeof registrationStatus === "number"
+            ? registrationStatus
+            : (registrationStatus.shift() ?? 500),
+      });
     }) as unknown as typeof fetch),
     spyOn(autopush, "listenAutopush").mockImplementation(async (session) => {
       uaids.push(session.uaid);
@@ -91,13 +100,16 @@ async function supervise(
   ];
   const recordOutcome = spyOn(AuthFailureTracker.prototype, "record").mockImplementation(
     (outcome) => {
-      if (outcome !== "ok") controller.abort();
+      if (outcome !== "ok" && typeof registrationStatus === "number") controller.abort();
     },
   );
   const abandoned = Promise.withResolvers<never>();
   const deadlines = [
-    setTimeout(() => controller.abort(), 1000),
-    setTimeout(() => abandoned.reject(new Error("監督が停止しない")), 2000),
+    setTimeout(() => controller.abort(), typeof registrationStatus === "number" ? 1000 : 301000),
+    setTimeout(
+      () => abandoned.reject(new Error("監督が停止しない")),
+      typeof registrationStatus === "number" ? 2000 : 302000,
+    ),
   ];
   try {
     await Promise.race([supervisor.run(controller.signal), abandoned.promise]);
@@ -342,6 +354,31 @@ describe("ReceiverSupervisor が用意する購読", () => {
         requestsStopped: [],
       });
     } finally {
+      context.db.close();
+    }
+  });
+
+  test("購読を取り直して X への登録に失敗したら同じ購読で再試行する", async () => {
+    const context = createTestContext();
+    jest.useFakeTimers();
+    try {
+      const id = addSubscribedReceiver(context);
+      context.receivers.markPushRegistered(id, "2026-01-01T00:00:00.000Z");
+      const statusesAtRequest: Array<string | null | undefined> = [];
+      const running = supervise(
+        context,
+        [new autopush.AutopushUaidChangedError("other")],
+        [500, 200],
+        (pushRegisteredAt) => statusesAtRequest.push(pushRegisteredAt),
+      );
+      await advanceTimers(303000);
+      const result = await running;
+      expect(result.requestsStopped).toHaveLength(2);
+      expect(statusesAtRequest).toEqual(["2026-01-01T00:00:00.000Z", null]);
+      expect(result.uaids).toEqual(["uaid", "uaid-1"]);
+      expect(result.registeredAt).toEqual(context.receivers.getById(id)?.push?.registeredAt);
+    } finally {
+      jest.useRealTimers();
       context.db.close();
     }
   });

@@ -406,7 +406,7 @@ function databaseBeforeMigration(): Database {
   addTarget(context, { userId: "3", handle: "disabled" });
   db.exec("DELETE FROM watch_targets WHERE handle = 'removed'");
   db.exec("UPDATE watch_targets SET enabled = 0 WHERE handle = 'disabled'");
-  context.targets.markReceiverConfigured(receiverId, targetId);
+  context.targets.markReceiverConfigured(context.receivers.getById(receiverId)!, targetId);
   const routeId = context.routes.add({
     targetId,
     guildId: "g",
