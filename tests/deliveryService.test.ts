@@ -417,6 +417,34 @@ describe("DeliveryService", () => {
     }
   });
 
+  test("投稿先と同じ秒の返信は ID で時刻を補い作成時刻以降だけ送る", async () => {
+    const context = createTestContext();
+    try {
+      const targetId = addTarget(context, { handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      setRouteCreatedAt(context, targetId, "2026-09-04T01:25:00.100Z");
+      const sender = createRecordingSender();
+      const service = new DeliveryService(context.routes, context.deliveries, sender);
+      const ids = ["099", "100", "232"].map((ms) => postIdAt(`2026-09-04T01:25:00.${ms}Z`));
+      await service.deliverBatch(
+        ids.map((postId) => ({
+          source: "internal_graphql" as const,
+          sourceRecordId: 1,
+          targetId,
+          postId,
+          postUrl: `https://x.com/example/status/${postId}`,
+          createdAt: "2026-09-04T01:25:00.000Z",
+          kinds: ["replies"] as const,
+          mediaTypes: [],
+        })),
+        "2026-09-05T00:00:00.000Z",
+      );
+      expect(sender.sent).toEqual(ids.slice(1).map((id) => `c:https://x.com/example/status/${id}`));
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("X の Snowflake から投稿時刻を復元する", () => {
     expect(xSnowflakeTimestampMs("2095684520301461802")).toBe(
       new Date("2026-09-04T01:25:00.232Z").getTime(),

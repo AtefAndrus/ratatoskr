@@ -87,7 +87,7 @@ export class WatchService {
       );
     }
     const { configured, receiver } = await this.configureOnX(receivers, handle, expectedUserId);
-    const { target, route } = this.saveRoute(configured, receiver.id, input);
+    const { target, route } = this.saveRoute(configured, receiver, input);
     this.supervisor.requestReconcile();
     logger.info("Watch route added", {
       target: target.handle,
@@ -138,9 +138,9 @@ export class WatchService {
     throw new WatchServiceError(`X 側の設定に失敗しました: ${errorText(lastError)}`);
   }
 
-  private saveRoute(configured: NewTarget, receiverId: number, input: WatchAddInput) {
+  private saveRoute(configured: NewTarget, receiver: ReceiverRecord, input: WatchAddInput) {
     try {
-      return this.targets.register(configured, receiverId, (target) =>
+      return this.targets.register(configured, receiver, (target) =>
         this.routes.add({
           targetId: target.id,
           guildId: input.guildId,

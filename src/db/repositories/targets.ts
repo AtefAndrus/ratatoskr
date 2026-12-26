@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 
 import { normalizeHandle } from "../handle";
+import type { ReceiverRecord } from "./receivers";
 
 export interface TargetRecord {
   id: number;
@@ -79,13 +80,13 @@ export class TargetRepository {
    */
   register<Route>(
     input: NewTarget,
-    receiverId: number,
+    receiver: ReceiverRecord,
     saveRoute: (target: TargetRecord) => Route,
   ): { target: TargetRecord; route: Route } {
     return this.db
       .transaction(() => {
         const target = this.upsert(input);
-        this.markReceiverConfigured(receiverId, target.id);
+        this.markReceiverConfigured(receiver, target.id);
         return { target, route: saveRoute(target) };
       })
       .immediate();
@@ -124,13 +125,20 @@ export class TargetRepository {
       });
   }
 
-  markReceiverConfigured(receiverId: number, targetId: number): void {
+  markReceiverConfigured(receiver: ReceiverRecord, targetId: number): void {
     this.db
       .query(
-        `INSERT INTO receiver_targets (receiver_id, target_id) VALUES ($receiverId, $targetId)
+        `INSERT INTO receiver_targets (receiver_id, target_id)
+         SELECT id, $targetId FROM receivers
+         WHERE id = $receiverId AND label = $label AND created_at = $createdAt
          ON CONFLICT (receiver_id, target_id) DO UPDATE SET configured_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
       )
-      .run({ receiverId, targetId });
+      .run({
+        receiverId: receiver.id,
+        label: receiver.label,
+        createdAt: receiver.createdAt,
+        targetId,
+      });
   }
 
   listUnconfiguredForReceiver(receiverId: number): TargetRecord[] {

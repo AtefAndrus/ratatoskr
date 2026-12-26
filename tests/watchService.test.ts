@@ -22,6 +22,28 @@ function createSupervisor(failingLabels: readonly string[] = []) {
 }
 
 describe("WatchService", () => {
+  test("設定中に受信アカウントが入れ替わったら同じ ID でも未設定にする", async () => {
+    const context = createTestContext();
+    try {
+      const id = addReceiver(context, "a");
+      const service = new WatchService(
+        context.receivers,
+        context.targets,
+        context.routes,
+        createSupervisor(),
+        context.guildSettings,
+      );
+      const pending = service.add({ handle: "example", guildId: "g", channelId: "c" });
+      context.receivers.remove("a");
+      expect(addReceiver(context, "b")).toBe(id);
+      const result = await pending;
+      expect(result.created).toBe(true);
+      expect(context.targets.listUnconfiguredForReceiver(id)).toEqual([result.target]);
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("受信アカウントが無ければ追加を拒否する", async () => {
     const context = createTestContext();
     try {
