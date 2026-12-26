@@ -21,7 +21,7 @@ describe("receivers", () => {
       expect(receiver.push).toBeNull();
 
       context.receivers.savePushSubscription(
-        receiver.id,
+        receiver,
         { uaid: "uaid", channelId: "channel", endpoint: "https://push.example/1" },
         {
           privateKeyJwk: { kty: "EC", crv: "P-256", d: "d" },
@@ -38,7 +38,7 @@ describe("receivers", () => {
         },
         registeredAt: null,
       });
-      context.receivers.markPushRegistered(receiver.id, "2026-09-05T00:00:00.000Z");
+      context.receivers.markPushRegistered(receiver, "2026-09-05T00:00:00.000Z");
       expect(context.receivers.listSummaries()).toEqual([
         {
           id: receiver.id,

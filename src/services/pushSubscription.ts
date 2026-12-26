@@ -32,7 +32,9 @@ export async function ensurePushSubscription(
   if (current.push === null || options.renew) {
     const keys = await generateWebPushKeys();
     const session = await registerAutopush();
-    deps.receivers.savePushSubscription(current.id, session, keys);
+    if (!deps.receivers.savePushSubscription(current, session, keys)) {
+      throw new Error("受信アカウントが削除されたか、入れ替わりました");
+    }
     current = deps.receivers.getById(current.id)!;
     logger.info("AutoPush subscription created", { receiver: current.label });
   }
@@ -65,6 +67,7 @@ async function registerWithX(
       error,
     });
   };
+  let registered: boolean;
   try {
     const result = await registerXPushSubscription(
       receiver.credentials,
@@ -74,9 +77,10 @@ async function registerWithX(
       signal,
     );
     recordExchange(result, null);
-    deps.receivers.markPushRegistered(receiver.id, result.requestedAt);
+    registered = deps.receivers.markPushRegistered(receiver, result.requestedAt);
   } catch (error) {
     recordExchange(error instanceof XPushRegistrationError ? error.result : null, errorText(error));
     throw error;
   }
+  if (!registered) throw new Error("受信アカウントが削除されたか、入れ替わりました");
 }

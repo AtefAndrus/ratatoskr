@@ -202,11 +202,11 @@ async function advanceUntil(condition: () => boolean): Promise<void> {
 function addReadyReceiver(context: TestContext, label: string, csrfToken: string): void {
   const { id } = context.receivers.add(label, { authToken: "auth", csrfToken });
   context.receivers.savePushSubscription(
-    id,
+    context.receivers.getById(id)!,
     { uaid: "uaid", channelId: "channel", endpoint: "https://push.example/1" },
     { privateKeyJwk: {}, publicKey: "p256dh", authSecret: "secret" },
   );
-  context.receivers.markPushRegistered(id, "2026-09-05T00:00:00.000Z");
+  context.receivers.markPushRegistered(context.receivers.getById(id)!, "2026-09-05T00:00:00.000Z");
   for (const target of context.targets.listEnabled()) {
     context.targets.markReceiverConfigured(context.receivers.getById(id)!, target.id);
   }

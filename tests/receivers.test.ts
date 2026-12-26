@@ -52,11 +52,14 @@ describe("受信アカウントの認証情報", () => {
       const before = readOther();
 
       context.receivers.savePushSubscription(
-        changed,
+        context.receivers.getById(changed)!,
         { uaid: "uaid", channelId: "channel", endpoint: "https://push.example/1" },
         { privateKeyJwk: {}, publicKey: "p256dh", authSecret: "secret" },
       );
-      context.receivers.markPushRegistered(changed, "2026-09-05T00:00:00.000Z");
+      context.receivers.markPushRegistered(
+        context.receivers.getById(changed)!,
+        "2026-09-05T00:00:00.000Z",
+      );
       context.receivers.setEnabled("a", false);
       expect(readOther()).toEqual(before);
 
