@@ -15,7 +15,7 @@ const LOGIN_URL = "https://x.com/i/api/1.1/notifications/settings/login.json";
 function addSubscribedReceiver(context: TestContext): number {
   const id = addReceiver(context);
   context.receivers.savePushSubscription(
-    id,
+    context.receivers.getById(id)!,
     { uaid: "uaid", channelId: "channel", endpoint: "https://push.example/1" },
     { privateKeyJwk: {}, publicKey: "p256dh", authSecret: "secret" },
   );
@@ -37,10 +37,11 @@ function register(
 }
 
 /** AutoPush が発行する購読を、呼ぶたびに番号を増やして返す偽の関数へ差し替える。 */
-function issueSubscriptions() {
+function issueSubscriptions(beforeReturn?: () => void) {
   let issued = 0;
   return spyOn(autopush, "registerAutopush").mockImplementation(async () => {
     issued += 1;
+    beforeReturn?.();
     return {
       uaid: `uaid-${issued}`,
       channelId: `channel-${issued}`,
@@ -127,6 +128,80 @@ async function supervise(
 }
 
 describe("Web Push の購読の用意", () => {
+  test("AutoPush の応答待ちに受信アカウントが入れ替わったら購読を保存せず X を呼ばない", async () => {
+    const context = createTestContext();
+    const id = addReceiver(context);
+    const spy = issueSubscriptions(() => {
+      context.receivers.remove("receiver-a");
+      expect(addReceiver(context, "receiver-b")).toBe(id);
+    });
+    try {
+      const respond = jest.fn(async () => new Response("{}"));
+      const error = await register(context, id, respond).catch((cause: unknown) => cause);
+      expect(context.receivers.getById(id)?.push).toBeNull();
+      expect(respond).not.toHaveBeenCalled();
+      expect(error).toBeInstanceOf(Error);
+      expect(error).toMatchObject({ message: "受信アカウントが削除されたか、入れ替わりました" });
+    } finally {
+      spy.mockRestore();
+      context.db.close();
+    }
+  });
+
+  test("X の応答待ちに同じラベルで受信アカウントを作り直しても登録時刻を引き継がない", async () => {
+    const context = createTestContext();
+    try {
+      const id = addSubscribedReceiver(context);
+      const error = await register(context, id, async () => {
+        context.receivers.remove("receiver-a");
+        expect(addReceiver(context)).toBe(id);
+        context.db.run("UPDATE receivers SET created_at = '2000-01-01T00:00:00.000Z'");
+        return new Response("{}");
+      }).catch((cause: unknown) => cause);
+      expect(context.receivers.listSummaries()[0]?.pushRegisteredAt).toBeNull();
+      expect(error).toBeInstanceOf(Error);
+      expect(error).toMatchObject({ message: "受信アカウントが削除されたか、入れ替わりました" });
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("受信アカウントが入れ替わった後に X が登録を拒否したら元のエラーを返す", async () => {
+    const context = createTestContext();
+    try {
+      const id = addSubscribedReceiver(context);
+      const failure = register(context, id, async () => {
+        context.receivers.remove("receiver-a");
+        expect(addReceiver(context, "receiver-b")).toBe(id);
+        return new Response("denied", { status: 403 });
+      });
+      await expect(failure).rejects.toBeInstanceOf(XPushRegistrationError);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("購読と登録の応答待ちに認証情報を更新しても購読と登録時刻を保存する", async () => {
+    const context = createTestContext();
+    const spy = issueSubscriptions(() => {
+      context.receivers.updateCredentials("receiver-a", { authToken: "auth", csrfToken: "next" });
+    });
+    try {
+      const id = addReceiver(context);
+      await register(context, id, async () => {
+        context.receivers.updateCredentials("receiver-a", { authToken: "auth", csrfToken: "last" });
+        return new Response("{}");
+      });
+      expect(context.receivers.getById(id)).toMatchObject({
+        credentials: { csrfToken: "last" },
+        push: { registeredAt: expect.any(String) },
+      });
+    } finally {
+      spy.mockRestore();
+      context.db.close();
+    }
+  });
+
   test("X への登録が通ったら時刻とやり取りを保存し、次からは X を呼ばない", async () => {
     const context = createTestContext();
     try {
@@ -363,7 +438,10 @@ describe("ReceiverSupervisor が用意する購読", () => {
     jest.useFakeTimers();
     try {
       const id = addSubscribedReceiver(context);
-      context.receivers.markPushRegistered(id, "2026-01-01T00:00:00.000Z");
+      context.receivers.markPushRegistered(
+        context.receivers.getById(id)!,
+        "2026-01-01T00:00:00.000Z",
+      );
       const statusesAtRequest: Array<string | null | undefined> = [];
       const running = supervise(
         context,
@@ -387,7 +465,10 @@ describe("ReceiverSupervisor が用意する購読", () => {
     const context = createTestContext();
     try {
       const id = addSubscribedReceiver(context);
-      context.receivers.markPushRegistered(id, "2026-01-01T00:00:00.000Z");
+      context.receivers.markPushRegistered(
+        context.receivers.getById(id)!,
+        "2026-01-01T00:00:00.000Z",
+      );
 
       const result = await supervise(context, [new autopush.AutopushUaidChangedError("other")]);
 
@@ -420,7 +501,8 @@ describe("ReceiverSupervisor が用意する購読", () => {
       const context = createTestContext();
       try {
         const id = addSubscribedReceiver(context);
-        if (registeredAt !== null) context.receivers.markPushRegistered(id, registeredAt);
+        if (registeredAt !== null)
+          context.receivers.markPushRegistered(context.receivers.getById(id)!, registeredAt);
 
         expect(await supervise(context, [...listens], status)).toMatchObject({
           uaids,

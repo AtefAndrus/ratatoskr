@@ -149,18 +149,24 @@ export class ReceiverRepository {
       });
   }
 
-  savePushSubscription(id: number, session: AutopushSession, keys: WebPushKeys): void {
-    this.db
+  savePushSubscription(
+    receiver: ReceiverRecord,
+    session: AutopushSession,
+    keys: WebPushKeys,
+  ): boolean {
+    const result = this.db
       .query(
         `UPDATE receivers
          SET push_uaid = $uaid, push_channel_id = $channelId, push_endpoint = $endpoint,
              push_private_key_jwk = $privateKeyJwk, push_public_key = $publicKey,
              push_auth_secret = $authSecret, push_registered_at = NULL,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = $id`,
+         WHERE id = $id AND label = $label AND created_at = $createdAt`,
       )
       .run({
-        id,
+        id: receiver.id,
+        label: receiver.label,
+        createdAt: receiver.createdAt,
         uaid: session.uaid,
         channelId: session.channelId,
         endpoint: session.endpoint,
@@ -168,16 +174,18 @@ export class ReceiverRepository {
         publicKey: keys.publicKey,
         authSecret: keys.authSecret,
       });
+    return result.changes > 0;
   }
 
-  markPushRegistered(id: number, registeredAt: string): void {
-    this.db
+  markPushRegistered(receiver: ReceiverRecord, registeredAt: string): boolean {
+    const result = this.db
       .query(
         `UPDATE receivers SET push_registered_at = $registeredAt,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = $id`,
+         WHERE id = $id AND label = $label AND created_at = $createdAt`,
       )
-      .run({ id, registeredAt });
+      .run({ id: receiver.id, label: receiver.label, createdAt: receiver.createdAt, registeredAt });
+    return result.changes > 0;
   }
 
   private toRecord(row: RawReceiver): ReceiverRecord {
