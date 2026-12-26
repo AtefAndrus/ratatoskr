@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.10.1] - 2026-12-26
+
+
+### Dependencies
+
+- Update all non-major dependencies (#150)
+- Update oxc toolchain (#152)
+
+
+### Fixed
+
+- 再登録、フォロー設定の記録、登録直後の返信の取りこぼしを直す (#153)
+- 入れ替わった受信アカウントの行に、購読と登録時刻を書かない (#154)
+
+
 ## [0.10.0] - 2026-12-25
 
 
@@ -440,6 +455,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.10.1]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.0...v0.9.1
