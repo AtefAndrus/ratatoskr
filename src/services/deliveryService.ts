@@ -277,14 +277,14 @@ export class DeliveryService {
       [...this.unsettled.keys()].map(({ id }) => id),
     );
     noteActivity("delivery.listReadyIds");
-    // 定期再送の順番待ち中に投入された行まで拾うと、投入順が崩れ、失敗直後に投入分で再送してしまう。
-    const readyIds = this.deliveries.listReadyIds().filter((id) => !this.scheduledIds.has(id));
-    await this.sendReadyIds(readyIds);
+    await this.sendReadyIds(this.deliveries.listReadyIds());
   }
 
   private async sendReadyIds(readyIds: readonly number[]): Promise<void> {
     for (const id of readyIds) {
       if (this.stopping) break;
+      // 一覧を読んだ後にも失敗分が再投入される。定期再送で先に試すと、失敗直後に投入分でまた送ってしまう。
+      if (this.scheduledIds.has(id)) continue;
       noteActivity(`delivery.claimQueued ${id}`);
       const queued = this.deliveries.claimQueued(id, new Date().toISOString());
       if (queued === null) continue;
