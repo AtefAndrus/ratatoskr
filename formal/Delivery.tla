@@ -8,7 +8,7 @@
 (*                                                                         *)
 (* 動作          対応するコード                                            *)
 (*   Enqueue     DeliveryRepository.enqueueBatch                           *)
-(*   Claim       DeliveryService.sendReadyIds から claimQueued             *)
+(*   Claim       DeliveryService.sendReady から claimQueued                *)
 (*   Accept      Discord が投稿を受理する (コードからは見えない)           *)
 (*   Succeed     sendPostUrl の成功と、直後の recordAttempt                *)
 (*   Fail        sendPostUrl の失敗と、直後の recordAttempt                *)

@@ -110,7 +110,8 @@ describe("送信の結果の保存", () => {
     });
   });
 
-  test("定期再送の予約後に入った新着を投入順に一度ずつ試す", async () => {
+  test("定期再送の順番待ち中に失敗した分は次の周回に回し、新着は投入順に送る", async () => {
+    jest.useFakeTimers({ now: NOW });
     await withRoute(async (context, routeId, targetId) => {
       setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
       const gate = Promise.withResolvers<void>();
@@ -133,16 +134,26 @@ describe("送信の結果の保存", () => {
           kinds: ["posts"],
           mediaTypes: [],
         });
-      await submit("1");
-      const retry = service.drain();
-      expect(context.deliveries.queueState(routeId, "1")).toBe("sending");
-      await submit("3");
-      await submit("2");
-      gate.resolve();
-      await retry;
-      await service.waitForIdle();
-      expect(calls).toEqual(["1", "1", "3", "2"]);
-      expect(states(context)).toEqual({ "1": "failed", "2": "failed", "3": "failed" });
+      const stop = new AbortController();
+      const running = service.run(stop.signal);
+      try {
+        await flushPromises();
+        await submit("1");
+        await advanceTimers(30_000);
+        expect(context.deliveries.queueState(routeId, "1")).toBe("sending");
+        await submit("3");
+        await submit("2");
+        gate.resolve();
+        await advanceTimers(29_999);
+        expect(calls).toEqual(["1", "3", "2"]);
+        await advanceTimers(1);
+        expect(calls).toEqual(["1", "3", "2", "1", "2", "3"]);
+        expect(states(context)).toEqual({ "1": "failed", "2": "failed", "3": "failed" });
+      } finally {
+        stop.abort();
+        gate.resolve();
+        await running;
+      }
     });
   });
 

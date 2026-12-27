@@ -92,6 +92,7 @@ interface PreparedPost {
 export class DeliveryService {
   private draining: Promise<void> | null = null;
   private retrying: Promise<void> | null = null;
+  private failedWhileWaiting: Set<string> | null = null;
   private readonly scheduled = new Set<string>();
   private stopping = false;
   /** 送信中か、送り終えたのに結果を保存できていない行。DB ではどちらも送信中なので、回収の対象から外す。 */
@@ -247,6 +248,8 @@ export class DeliveryService {
     const previous = this.draining;
     if (keys !== null) {
       for (const key of keys) this.scheduled.add(queueIdentity(key));
+    } else if (previous !== null) {
+      this.failedWhileWaiting = new Set();
     }
     const pass = this.sendAfter(previous, keys).finally(() => {
       if (this.draining === pass) this.draining = null;
@@ -274,6 +277,8 @@ export class DeliveryService {
   }
 
   private async drainReady(): Promise<void> {
+    const excluded = this.failedWhileWaiting;
+    this.failedWhileWaiting = null;
     this.saveUnsavedOutcomes();
     noteActivity("delivery.recoverAbandoned");
     const nowMs = Date.now();
@@ -283,7 +288,10 @@ export class DeliveryService {
       [...this.unsettled.keys()].map(({ id }) => id),
     );
     noteActivity("delivery.listReadyKeys");
-    await this.sendReady(this.deliveries.listReadyKeys());
+    const ready = this.deliveries.listReadyKeys();
+    await this.sendReady(
+      excluded === null ? ready : ready.filter((key) => !excluded.has(queueIdentity(key))),
+    );
   }
 
   private async sendReady(readyKeys: readonly QueueKey[]): Promise<void> {
@@ -297,6 +305,8 @@ export class DeliveryService {
       this.unsettled.set(queued, null);
       this.heartbeat ??= setInterval(() => this.keepUnsettled(), SENDING_HEARTBEAT_MS);
       const outcome = await this.send(queued);
+      // 定期再送が順番を待つ間に失敗した分まで同じ周回で拾うと、失敗直後にまた送ってしまう。
+      if (outcome.status === "failed") this.failedWhileWaiting?.add(queueIdentity(queued));
       this.unsettled.set(queued, outcome);
       // 保存に失敗しても抜けない。残りの行を送り、この結果は後で保存し直す。
       this.saveOutcome(queued, outcome);

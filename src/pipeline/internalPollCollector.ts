@@ -108,7 +108,7 @@ export class InternalPollCollector {
         }
         if (scheduled.waitMs > 0) {
           // 待機は刻み、待ったあとは必ず担当を読み直す。取得に入ってからでは、
-          // その 1 回ぶん (最大 20 秒の取得と保存と配信) だけ担当替えの反映が遅れる。
+          // その 1 回ぶん (最大 20 秒の取得と保存、送信キューへの投入) だけ担当替えの反映が遅れる。
           const sliceMs = Math.min(scheduled.waitMs, TARGET_REFRESH_INTERVAL_MS);
           await delay(sliceMs, undefined, { signal }).catch(() => undefined);
           if (signal.aborted) break;
