@@ -2,7 +2,7 @@
 # formal/ のモデルを TLC で検査し、モデルの遷移を実際のコードで再生して照合する。使い方と結果の読み方は docs/verification.md にある。
 set -euo pipefail
 
-[ $# -le 2 ] || { echo "使い方: scripts/model-check.sh [<モデル> [tlc|conform]]" >&2; exit 1; }
+[ $# -le 3 ] || { echo "使い方: scripts/model-check.sh [<モデル> [tlc|conform [グループ]]]" >&2; exit 1; }
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 readonly root=$PWD
@@ -30,30 +30,31 @@ fi
 # モデル、基本の設定から変える定数 (無ければ -)、期待する結果。
 # 期待する結果は、違反が無い (pass)、性質の名前 (その性質だけを検査して、違反すること)、
 # safety (時相の性質を除いて、違反が無いこと)、conform (違反が無く、出力した遷移がコードと一致すること) のどれかである。
+# 末尾の列は CI で一緒に動かす検査を表す。
 # 4 つずつ並べて実行するので、長くかかるものを先に書く。
 readonly expectations="
-Delivery -                          pass
-Backlog  MaxPosts=8                 pass
-Backlog  -                          safety
-Backlog  NumReceivers=2,MaxCrashes=1 safety
-Delivery DUMP=TRUE                  conform
-Backlog  DUMP=TRUE,MaxCrashes=1     conform
-Backlog  DUMP=TRUE,NumReceivers=2,MaxPosts=5,MaxCrashes=0 conform
-Delivery MUT_RECOVER_FRESH=TRUE     NoUnexcusedDuplicate
-Delivery MUT_RECOVER_OWN=TRUE       NoUnexcusedDuplicate
-Delivery MUT_CLAIM_SENDING=TRUE     NoUnexcusedDuplicate
-Delivery MUT_FAIL_ANY_ATTEMPT=TRUE  NoUnexcusedDuplicate
-Delivery MUT_FORGET_UNSAVED=TRUE    NoUnexcusedDuplicate
-Delivery MUT_SENT_SAME_ATTEMPT=TRUE SavedSuccessIsFinal
-Delivery MUT_NO_RECOVER=TRUE        EventuallySent
-Backlog  MUT_STARTUP_ONLY=TRUE      NoGap
-Backlog  MUT_KEEP_CURSOR=TRUE       NoGap
-Backlog  MUT_KEEP_CURSOR=TRUE       NoGapBeyondCursor
-Backlog  MUT_MOVE_BOUNDARY=TRUE     NoGap
-Backlog  MUT_SAVE_ANY_CURSOR=TRUE,NumReceivers=2,MaxCrashes=1 NoGap
-Backlog  MUT_BASELINE_NOW=TRUE      NoGap
-Backlog  MUT_NO_BACKFILL=TRUE       EventuallyQueued
-Backlog  CRASH_SAVING=TRUE          NoGap
+Delivery -                          pass all
+Backlog  MaxPosts=8                 pass progress
+Backlog  -                          safety safety
+Backlog  NumReceivers=2,MaxCrashes=1 safety safety
+Delivery DUMP=TRUE                  conform all
+Backlog  DUMP=TRUE,MaxCrashes=1     conform single
+Backlog  DUMP=TRUE,NumReceivers=2,MaxPosts=5,MaxCrashes=0 conform pair
+Delivery MUT_RECOVER_FRESH=TRUE     NoUnexcusedDuplicate all
+Delivery MUT_RECOVER_OWN=TRUE       NoUnexcusedDuplicate all
+Delivery MUT_CLAIM_SENDING=TRUE     NoUnexcusedDuplicate all
+Delivery MUT_FAIL_ANY_ATTEMPT=TRUE  NoUnexcusedDuplicate all
+Delivery MUT_FORGET_UNSAVED=TRUE    NoUnexcusedDuplicate all
+Delivery MUT_SENT_SAME_ATTEMPT=TRUE SavedSuccessIsFinal all
+Delivery MUT_NO_RECOVER=TRUE        EventuallySent all
+Backlog  MUT_STARTUP_ONLY=TRUE      NoGap safety
+Backlog  MUT_KEEP_CURSOR=TRUE       NoGap safety
+Backlog  MUT_KEEP_CURSOR=TRUE       NoGapBeyondCursor safety
+Backlog  MUT_MOVE_BOUNDARY=TRUE     NoGap safety
+Backlog  MUT_SAVE_ANY_CURSOR=TRUE,NumReceivers=2,MaxCrashes=1 NoGap safety
+Backlog  MUT_BASELINE_NOW=TRUE      NoGap safety
+Backlog  MUT_NO_BACKFILL=TRUE       EventuallyQueued progress
+Backlog  CRASH_SAVING=TRUE          NoGap safety
 "
 
 edit() { sed "$1" "$2" >"$2.new" && mv "$2.new" "$2"; }
@@ -121,20 +122,33 @@ check() {
 kind_of() { if [ "$1" = conform ]; then echo conform; else echo tlc; fi; }
 
 # CI は matrix の引数に当たる検査だけを実行するので、足し忘れると検査されないまま成功する。
-matrix=$(sed -n 's/^ *check: \[\(.*\)\]$/, \1,/p' .github/workflows/ci.yml)
-while read -r spec _ expected; do
-  [ -n "$spec" ] || continue
-  case $matrix in
-    *", $spec,"* | *", $spec $(kind_of "$expected"),"*) ;;
-    *) echo "$spec $(kind_of "$expected") が .github/workflows/ci.yml の matrix に無い" >&2; exit 1 ;;
+matrix=$(sed -n 's/^ *check: \[\(.*\)\]$/\1/p' .github/workflows/ci.yml)
+matches_case() {
+  case $1 in
+    "$spec" | "$spec $kind" | "$spec $kind $group") return 0 ;;
+    *) return 1 ;;
   esac
+}
+
+IFS=, read -ra checks <<<"$matrix"
+while read -r spec overrides expected group; do
+  [ -n "$spec" ] || continue
+  kind=$(kind_of "$expected")
+  matches=0
+  for check in "${checks[@]}"; do
+    if matches_case "${check# }"; then matches=$((matches + 1)); fi
+  done
+  if [ "$matches" -ne 1 ]; then
+    echo "$spec $overrides $expected の割り当てが .github/workflows/ci.yml の matrix に ${matches} 件ある (1 件必要)" >&2
+    exit 1
+  fi
 done <<<"$expectations"
 
 pids=()
-while read -r spec overrides expected; do
+while read -r spec overrides expected group; do
   [ -n "$spec" ] || continue
   kind=$(kind_of "$expected")
-  [ "$spec $kind" = "${1:-$spec} ${2:-$kind}" ] || continue
+  matches_case "${*:-$spec}" || continue
   while [ "$(jobs -rp | wc -l)" -ge 4 ]; do sleep 0.1; done
   (check "$spec" "$overrides" "$expected") >"$work/${#pids[@]}.result" 2>&1 &
   pids+=($!)

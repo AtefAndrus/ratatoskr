@@ -105,6 +105,7 @@ X は、モジュールを、その中の本人の最も新しい投稿の時刻
 `bun run model:check` (`scripts/model-check.sh`) は、次の 3 種類を並べて実行し、1 つでも期待と違えば失敗する。
 引数に `Delivery` か `Backlog` を渡すと、そのモデルだけを検査する。
 モデルの後に `conform` を渡すとコードとの照合だけを、`tlc` を渡すと残りの 2 種類だけを実行する。
+CI と同じ組み合わせを動かすには、たとえば `bun run model:check Backlog conform pair` のように第 3 引数でグループを指定する。
 `tla2tools.jar` は初回に取得し、SHA-256 を確認して `~/.cache/ratatoskr/` に置く。
 
 1. **モデルの検査**：設計どおりのモデルで、上の性質に違反する順序が無いことを確認する。
@@ -124,6 +125,7 @@ X は、モジュールを、その中の本人の最も新しい投稿の時刻
 
 1. `formal/` のモデルの先頭にある、動作とコードの対応を見て、変える動作を直す。
 2. 守りを足したら、それを外す `MUT_` の定数を足し、`scripts/model-check.sh` の一覧に、破れるはずの性質と並べて書く。
+   一覧の末尾の列にグループ名を書き、`.github/workflows/ci.yml` の `matrix.check` で各検査をちょうど 1 回ずつ実行するように割り当てる。
 3. 動作を足したら、`tests/model/` の照合の `perform` に、その動作をコードで起こす操作を足す。
 4. `bun run model:check` を実行する。
 
