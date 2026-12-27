@@ -338,12 +338,12 @@ describe("DeliveryService", () => {
       });
       await service.waitForIdle();
       shouldFail = false;
-      const listReadyIds = context.deliveries.listReadyIds.bind(context.deliveries);
+      const listReadyKeys = context.deliveries.listReadyKeys.bind(context.deliveries);
       let calls = 0;
-      context.deliveries.listReadyIds = () => {
+      context.deliveries.listReadyKeys = () => {
         calls += 1;
         if (calls === 1) throw new Error("database is locked");
-        return listReadyIds();
+        return listReadyKeys();
       };
 
       await service.run(controller.signal, 0);

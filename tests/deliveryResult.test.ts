@@ -16,6 +16,60 @@ const NOW = new Date("2026-09-05T00:00:00.000Z");
 const SENT_ONCE = ["c:https://x.com/example/status/1"];
 
 describe("送信の結果の保存", () => {
+  for (const removeSending of [false, true]) {
+    test(`投稿先を消してキューの番号を使い回しても、新着を投入順に一度ずつ試す (送信中の投稿先も削除: ${removeSending})`, async () => {
+      await withRoute(async (context, routeId, targetId) => {
+        const other = addTarget(context, { handle: "other" });
+        context.routes.add({ targetId: other, guildId: "g", channelId: "other" });
+        setRouteCreatedAt(context, other, "2026-09-01T00:00:00Z");
+        setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+        const gate = Promise.withResolvers<void>();
+        const calls: string[] = [];
+        const service = new DeliveryService(context.routes, context.deliveries, {
+          async sendPostUrl(_, url) {
+            calls.push(url);
+            await gate.promise;
+            throw new Error("Discord down");
+          },
+        });
+        const submit = (postId: string, target = targetId) =>
+          service.deliver(
+            {
+              targetId: target,
+              postId,
+              postUrl: postId,
+              source: "webpush",
+              sourceRecordId: Number(postId),
+              kinds: ["posts"],
+              mediaTypes: [],
+            },
+            NOW.toISOString(),
+          );
+        await submit("1");
+        await submit("2", other);
+        const old = context.deliveries.listQueueByPostIds(["2"])[0]!;
+        expect(context.deliveries.queueState(routeId, "1")).toBe("sending");
+        context.routes.remove(other, "other");
+        if (removeSending) {
+          context.routes.remove(targetId, "c");
+          context.routes.add({ targetId, guildId: "g", channelId: "new" });
+          setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+        }
+        await submit("5");
+        await submit("4");
+        const reused = removeSending ? "4" : "5";
+        expect(context.deliveries.listQueueByPostIds([reused])[0]?.id).toBe(old.id);
+        expect(context.deliveries.claimQueued(old, NOW.toISOString())).toBeNull();
+        gate.resolve();
+        await service.waitForIdle();
+        expect(calls).toEqual(["1", "5", "4"]);
+        expect(
+          context.deliveries.listQueueByPostIds(["5", "4"]).map((row) => row.attemptCount),
+        ).toEqual([1, 1]);
+      });
+    });
+  }
+
   test("定期再送の途中で失敗分を再検出したら、先に投入した新着に続けて一度だけ送る", async () => {
     await withRoute(async (context, routeId, targetId) => {
       setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
@@ -455,7 +509,7 @@ describe("遅れて届いた送信の結果", () => {
         "2026-09-05T00:05:00.000Z",
         [],
       );
-      const second = context.deliveries.claimQueued(first.id, "2026-09-05T00:05:01.000Z")!;
+      const second = context.deliveries.claimQueued(first, "2026-09-05T00:05:01.000Z")!;
       const finishedAt = "2026-09-05T00:05:02.000Z";
 
       context.deliveries.recordAttempt(first, { status: "failed", error: "late", finishedAt });
@@ -535,8 +589,8 @@ function claim(
   at = NOW.toISOString(),
 ): QueuedDelivery {
   enqueue(context, targetId, routeId, postId, at);
-  const { id } = context.deliveries.listQueueByPostIds([postId])[0]!;
-  return context.deliveries.claimQueued(id, at)!;
+  const key = context.deliveries.listQueueByPostIds([postId])[0]!;
+  return context.deliveries.claimQueued(key, at)!;
 }
 
 /** 結果の保存を、送信履歴へ書いた後で `times` 回だけ失敗させる。 */

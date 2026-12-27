@@ -5,6 +5,7 @@ import type {
   DeliveryRepository,
   DeliverySource,
   NewQueuedDelivery,
+  QueueKey,
   QueuedDelivery,
 } from "../db/repositories/deliveries";
 import type { GuildSettingsRepository } from "../db/repositories/guildSettings";
@@ -22,6 +23,11 @@ const DELIVERY_RETRY_INTERVAL_MS = 30_000;
 const SENDING_HEARTBEAT_MS = 30_000;
 /** 送信中の行の更新が途絶えてから、送信していたプロセスが止まったとみなすまでの時間。更新の 3 回の失敗まで待つ。 */
 const SENDING_STALE_MS = 2 * 60_000;
+
+// SQLite は投稿先の削除後にキュー行の番号を再利用するので、送信結果を保存するときと同じ項目で区別する。
+function queueIdentity({ id, routeId, postId, queuedAt }: QueueKey): string {
+  return JSON.stringify([id, routeId, postId, queuedAt]);
+}
 
 export interface DiscordPostSender {
   /** `sendKey` が同じ送信は、送り直しとみなして、二重に届かないようにする。 */
@@ -86,7 +92,7 @@ interface PreparedPost {
 export class DeliveryService {
   private draining: Promise<void> | null = null;
   private retrying: Promise<void> | null = null;
-  private readonly scheduledIds = new Set<number>();
+  private readonly scheduled = new Set<string>();
   private stopping = false;
   /** 送信中か、送り終えたのに結果を保存できていない行。DB ではどちらも送信中なので、回収の対象から外す。 */
   private readonly unsettled = new Map<QueuedDelivery, DeliveryOutcome | null>();
@@ -139,15 +145,15 @@ export class DeliveryService {
       result.filtered += filtered;
       for (const input of queueInputs) candidates.push({ input, reobserved });
     }
-    const enqueued: number[] = [];
+    const enqueued: QueueKey[] = [];
     let recordedDuplicates = 0;
     this.deliveries.enqueueBatch(
       candidates.map(({ input }) => input),
-      (queueIds) => {
+      (keys) => {
         for (const [index, { input, reobserved }] of candidates.entries()) {
-          const id = queueIds[index];
-          if (id !== null && id !== undefined) {
-            enqueued.push(id);
+          const key = keys[index];
+          if (key !== null && key !== undefined) {
+            enqueued.push(key);
             continue;
           }
           result.skipped += 1;
@@ -236,13 +242,13 @@ export class DeliveryService {
     await this.retrying;
   }
 
-  private schedule(ids: readonly number[] | null): Promise<void> {
+  private schedule(keys: readonly QueueKey[] | null): Promise<void> {
     if (this.stopping) return Promise.resolve();
     const previous = this.draining;
-    if (ids !== null) {
-      for (const id of ids) this.scheduledIds.add(id);
+    if (keys !== null) {
+      for (const key of keys) this.scheduled.add(queueIdentity(key));
     }
-    const pass = this.sendAfter(previous, ids).finally(() => {
+    const pass = this.sendAfter(previous, keys).finally(() => {
       if (this.draining === pass) this.draining = null;
     });
     this.draining = pass;
@@ -251,16 +257,16 @@ export class DeliveryService {
 
   private async sendAfter(
     previous: Promise<void> | null,
-    ids: readonly number[] | null,
+    keys: readonly QueueKey[] | null,
   ): Promise<void> {
     if (previous !== null) await previous;
-    if (ids !== null) {
-      for (const id of ids) this.scheduledIds.delete(id);
+    if (keys !== null) {
+      for (const key of keys) this.scheduled.delete(queueIdentity(key));
     }
     if (this.stopping) return;
     try {
-      if (ids === null) await this.drainReady();
-      else await this.sendReadyIds(ids);
+      if (keys === null) await this.drainReady();
+      else await this.sendReady(keys);
     } catch (error) {
       // DB が一時的にロックされても、後続の投入と定期再送を続ける。
       logger.error("Delivery pass failed", { error });
@@ -276,17 +282,17 @@ export class DeliveryService {
       new Date(nowMs).toISOString(),
       [...this.unsettled.keys()].map(({ id }) => id),
     );
-    noteActivity("delivery.listReadyIds");
-    await this.sendReadyIds(this.deliveries.listReadyIds());
+    noteActivity("delivery.listReadyKeys");
+    await this.sendReady(this.deliveries.listReadyKeys());
   }
 
-  private async sendReadyIds(readyIds: readonly number[]): Promise<void> {
-    for (const id of readyIds) {
+  private async sendReady(readyKeys: readonly QueueKey[]): Promise<void> {
+    for (const key of readyKeys) {
       if (this.stopping) break;
       // 一覧を読んだ後にも失敗分が再投入される。定期再送で先に試すと、失敗直後に投入分でまた送ってしまう。
-      if (this.scheduledIds.has(id)) continue;
-      noteActivity(`delivery.claimQueued ${id}`);
-      const queued = this.deliveries.claimQueued(id, new Date().toISOString());
+      if (this.scheduled.has(queueIdentity(key))) continue;
+      noteActivity(`delivery.claimQueued ${key.id}`);
+      const queued = this.deliveries.claimQueued(key, new Date().toISOString());
       if (queued === null) continue;
       this.unsettled.set(queued, null);
       this.heartbeat ??= setInterval(() => this.keepUnsettled(), SENDING_HEARTBEAT_MS);

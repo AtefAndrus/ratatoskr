@@ -7,6 +7,7 @@ import {
   InternalPollCollector,
 } from "../src/pipeline/internalPollCollector";
 import { DeliveryService } from "../src/services/deliveryService";
+import { clearRecentLogs, getRecentLogs } from "../src/utils/logger";
 import { AdaptivePollScheduler } from "../src/x/adaptivePollScheduler";
 import type { InternalTimelineFetchResult } from "../src/x/internalGraphql";
 import {
@@ -152,6 +153,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
       const receiverId = addReceiver(context);
       const target = addTarget(context, { userId: "42", handle: "example" });
       context.routes.add({ targetId: target, guildId: "g", channelId: "c1" });
+      context.routes.add({ targetId: target, guildId: "g", channelId: "c2" });
       setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
       const sender = createRecordingSender();
       addTarget(context, { userId: "43", handle: "other" });
@@ -191,16 +193,22 @@ describe("内部 GraphQL からの Discord 通知", () => {
         selectTargets: (targets) => targets,
       });
 
+      clearRecentLogs();
       const running = collector.run(controller.signal);
       await advanceTimers(10_000);
       controller.abort();
       await running;
 
       expect(fetched).toEqual(["example", "other"]);
+      const log = getRecentLogs().find((line) => line.includes("Internal poll found new posts"));
+      expect(log).toMatch(/"deliveryQueued":2\b/);
       expect(context.deliveries.queueCounts().sending).toBe(1);
       gate.resolve();
       await flushPromises();
-      expect(sender.sent).toEqual(["c1:https://x.com/example/status/500"]);
+      expect(sender.sent).toEqual([
+        "c1:https://x.com/example/status/500",
+        "c2:https://x.com/example/status/500",
+      ]);
       expect(collector.snapshot()).toMatchObject({
         targets: ["example", "other"],
         rateLimitRemaining: 49,

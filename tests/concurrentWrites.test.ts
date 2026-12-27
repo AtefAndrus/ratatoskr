@@ -34,9 +34,9 @@ describe("同じ DB を開いた別の接続の書き込み", () => {
         sourceRecordId: 1,
         queuedAt: NOW,
       });
-      const [id] = context.deliveries.listReadyIds();
+      const [key] = context.deliveries.listReadyKeys();
 
-      expect(context.deliveries.claimQueued(id!, NOW)).toMatchObject({ state: "sending" });
+      expect(context.deliveries.claimQueued(key!, NOW)).toMatchObject({ state: "sending" });
       expect(attempts.count).toBeGreaterThan(0);
       expect(attempts.refused).toBe(attempts.count);
     });
