@@ -38,8 +38,7 @@ export interface InternalPollSummary {
   rateLimitResetAt: string | null;
   error: string | null;
   parseError: string | null;
-  deliverySent: number;
-  deliveryFailed: number;
+  deliveryQueued: number;
   deliverySkipped: number;
   deliverySuppressed: number;
 }
@@ -244,10 +243,10 @@ export class InternalPollCollector {
         isTargetAuthor: post.authorUserId === target.userId ? 1 : 0,
       })),
     );
-    // Discord への送信を待つ間に /watch add が確認した新しい名前を、取得したときの名前で戻さない。
+    // 投入の準備中に /watch add が確認した新しい名前を、取得したときの名前で戻さない。
     this.refreshNames(target, result.posts);
     const saveBacklogProgress = (): void => this.saveBacklogProgress(target, mode, result);
-    let deliveryResult = { sent: 0, failed: 0, skipped: 0, filtered: 0, suppressed: 0 };
+    let deliveryResult = { queued: 0, skipped: 0, filtered: 0, suppressed: 0 };
     if (this.deps.delivery === null) {
       saveBacklogProgress();
     } else {
@@ -271,8 +270,7 @@ export class InternalPollCollector {
       rateLimitResetAt: result.rateLimitResetAt,
       error: result.error,
       parseError: result.parseError,
-      deliverySent: deliveryResult.sent,
-      deliveryFailed: deliveryResult.failed,
+      deliveryQueued: deliveryResult.queued,
       deliverySkipped: deliveryResult.skipped,
       deliverySuppressed: deliveryResult.suppressed,
     };
@@ -388,8 +386,7 @@ export async function deliverNewInternalPosts(input: {
   afterEnqueue?: () => void;
 }): Promise<InternalDeliveryResult> {
   const result: InternalDeliveryResult = {
-    sent: 0,
-    failed: 0,
+    queued: 0,
     skipped: 0,
     filtered: 0,
     suppressed: 0,
@@ -418,8 +415,7 @@ export async function deliverNewInternalPosts(input: {
     input.attemptedAt,
     input.afterEnqueue,
   );
-  result.sent += attempt.sent;
-  result.failed += attempt.failed;
+  result.queued += attempt.queued;
   result.skipped += attempt.skipped;
   result.filtered += attempt.filtered;
   return result;

@@ -38,8 +38,7 @@ export interface EmbedRepairScheduler {
 }
 
 export interface DeliveryResult {
-  sent: number;
-  failed: number;
+  queued: number;
   skipped: number;
   /** 経路の種別設定で送らなかった件数。 */
   filtered: number;
@@ -86,6 +85,8 @@ interface PreparedPost {
  */
 export class DeliveryService {
   private draining: Promise<void> | null = null;
+  private retrying: Promise<void> | null = null;
+  private stopping = false;
   /** 送信中か、送り終えたのに結果を保存できていない行。DB ではどちらも送信中なので、回収の対象から外す。 */
   private readonly unsettled = new Map<QueuedDelivery, DeliveryOutcome | null>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -99,16 +100,19 @@ export class DeliveryService {
   ) {}
 
   async run(signal: AbortSignal, intervalMs = DELIVERY_RETRY_INTERVAL_MS): Promise<void> {
+    signal.addEventListener(
+      "abort",
+      () => {
+        this.stopping = true;
+      },
+      { once: true },
+    );
     while (!signal.aborted) {
-      try {
-        await this.drain();
-      } catch (error) {
-        // 例外でループを抜けると、プロセスが動いている間は再試行が再開せず、/health にも表れない。
-        // デプロイ中に新旧のコンテナが同じ DB へ書くと、キュー行の取得が SQLITE_BUSY で失敗しうる。
-        logger.error("Delivery retry pass failed", { error });
-      }
+      await this.drain();
       await delay(intervalMs, undefined, { signal }).catch(() => undefined);
     }
+    this.stopping = true;
+    await this.draining;
   }
 
   async deliver(
@@ -123,14 +127,14 @@ export class DeliveryService {
     attemptedAt: string,
     afterEnqueue: () => void = () => undefined,
   ): Promise<DeliveryResult> {
-    const result: DeliveryResult = { sent: 0, failed: 0, skipped: 0, filtered: 0 };
+    const result: DeliveryResult = { queued: 0, skipped: 0, filtered: 0 };
     const candidates: Array<{ input: NewQueuedDelivery; reobserved: boolean }> = [];
     for (const post of posts) {
       const { reobserved, queueInputs, filtered } = await this.prepare(post, attemptedAt);
       result.filtered += filtered;
       for (const input of queueInputs) candidates.push({ input, reobserved });
     }
-    const enqueued: Array<{ id: number; routeId: number; postId: string }> = [];
+    const enqueued: number[] = [];
     let recordedDuplicates = 0;
     this.deliveries.enqueueBatch(
       candidates.map(({ input }) => input),
@@ -138,7 +142,7 @@ export class DeliveryService {
         for (const [index, { input, reobserved }] of candidates.entries()) {
           const id = queueIds[index];
           if (id !== null && id !== undefined) {
-            enqueued.push({ id, routeId: input.routeId, postId: input.postId });
+            enqueued.push(id);
             continue;
           }
           result.skipped += 1;
@@ -156,12 +160,8 @@ export class DeliveryService {
       },
     );
     metrics.increment("delivery.skipped_duplicate", recordedDuplicates);
-    await this.drainEnqueued(enqueued.map(({ id }) => id));
-    for (const { routeId, postId } of enqueued) {
-      const state = this.deliveries.queueState(routeId, postId);
-      if (state === "sent") result.sent += 1;
-      else if (state === "failed") result.failed += 1;
-    }
+    result.queued = enqueued.length;
+    if (enqueued.length > 0) void this.schedule(enqueued);
     return result;
   }
 
@@ -225,11 +225,35 @@ export class DeliveryService {
   }
 
   async drain(): Promise<void> {
-    if (this.draining !== null) return await this.draining;
-    this.draining = this.drainReady().finally(() => {
-      this.draining = null;
+    this.retrying ??= this.schedule(null).finally(() => {
+      this.retrying = null;
     });
-    return await this.draining;
+    await this.retrying;
+  }
+
+  private schedule(ids: readonly number[] | null): Promise<void> {
+    if (this.stopping) return Promise.resolve();
+    const previous = this.draining;
+    const pass = this.sendAfter(previous, ids).finally(() => {
+      if (this.draining === pass) this.draining = null;
+    });
+    this.draining = pass;
+    return pass;
+  }
+
+  private async sendAfter(
+    previous: Promise<void> | null,
+    ids: readonly number[] | null,
+  ): Promise<void> {
+    if (previous !== null) await previous;
+    if (this.stopping) return;
+    try {
+      if (ids === null) await this.drainReady();
+      else await this.sendReadyIds(ids);
+    } catch (error) {
+      // DB が一時的にロックされても、後続の投入と定期再送を続ける。
+      logger.error("Delivery pass failed", { error });
+    }
   }
 
   private async drainReady(): Promise<void> {
@@ -246,16 +270,9 @@ export class DeliveryService {
     await this.sendReadyIds(readyIds);
   }
 
-  private async drainEnqueued(ids: readonly number[]): Promise<void> {
-    while (this.draining !== null) await this.draining;
-    this.draining = this.sendReadyIds(ids).finally(() => {
-      this.draining = null;
-    });
-    await this.draining;
-  }
-
   private async sendReadyIds(readyIds: readonly number[]): Promise<void> {
     for (const id of readyIds) {
+      if (this.stopping) break;
       noteActivity(`delivery.claimQueued ${id}`);
       const queued = this.deliveries.claimQueued(id, new Date().toISOString());
       if (queued === null) continue;

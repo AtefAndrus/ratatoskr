@@ -9,6 +9,7 @@ import {
   createTestContext,
   recentPostId,
 } from "./helpers/database";
+import { flushPromises } from "./helpers/timers";
 import {
   DRAFT_04_KEYS,
   DRAFT_04_MESSAGE,
@@ -103,17 +104,19 @@ describe("WebPushPipeline", () => {
     }
   });
 
-  test("Discord へ送れなかった投稿の通知には、配信の失敗を返す", async () => {
+  test("Discord の応答を待たずに通知の処理を終える", async () => {
     const context = createTestContext();
     try {
       const receiverId = addReceiver(context);
       const targetId = addTarget(context);
       context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      const gate = Promise.withResolvers<void>();
       const pipeline = new WebPushPipeline({
         notifications: context.notifications,
         targets: context.targets,
         delivery: new DeliveryService(context.routes, context.deliveries, {
           sendPostUrl: async () => {
+            await gate.promise;
             throw new Error("Discord down");
           },
         }),
@@ -124,19 +127,24 @@ describe("WebPushPipeline", () => {
         data: { title: "example", uri: `/example/status/${postId}`, tag: `tweet-${postId}` },
       });
 
-      expect(
+      const notify = async (version: string) =>
         await pipeline.process({
           receiverId,
           keys: RFC_8291_KEYS,
           notification: {
             rawText: "{}",
             channelId: "channel",
-            version: "1",
+            version,
             headers: { encoding: "aes128gcm" },
             data: await encryptAes128Gcm(payload, RFC_8291_KEYS),
           },
-        }),
-      ).toBe(102);
+        });
+      expect(await notify("1")).toBe(100);
+      expect(await notify("2")).toBe(100);
+      expect(context.deliveries.queueCounts().sending).toBe(1);
+      gate.resolve();
+      await flushPromises();
+      expect(context.deliveries.queueCounts().failed).toBe(1);
     } finally {
       context.db.close();
     }

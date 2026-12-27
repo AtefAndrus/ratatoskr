@@ -40,7 +40,9 @@ docker run -d --name ratatoskr --restart unless-stopped --stop-timeout 30 \
   ghcr.io/atefandrus/ratatoskr:v<version>@sha256:<digest>
 ```
 
-停止のときは送信中の処理と埋め込みの修復を待ってから終わるので、既定の 10 秒より長い停止の猶予 (`--stop-timeout`) を付ける。
+停止時は送信中の 1 件が終わって結果を保存するまで待ち、保存に失敗した結果は DB を閉じる前にもう一度保存する。
+未着手の行と停止中に投入した行はキューに残り、次の起動時に送信対象になる。
+埋め込みの修復も待つので、既定の 10 秒より長い停止の猶予 (`--stop-timeout`) を付ける。
 更新するときは、古いコンテナを止めて消してから、新しい tag と digest で同じコマンドを実行する。
 
 ### Kubernetes で動かす

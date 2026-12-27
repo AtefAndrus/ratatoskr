@@ -355,7 +355,7 @@ async function pollBoth(
   const delivery = new DeliveryService(context.routes, context.deliveries, createRecordingSender());
   spyOn(delivery, "deliverBatch").mockImplementation(async ([post]) => {
     hooks.onDelivery?.(context.targets.getById(post!.targetId)!.handle);
-    return { sent: 0, failed: 0, skipped: 0, filtered: 0 };
+    return { queued: 0, skipped: 0, filtered: 0 };
   });
   const collector = new InternalPollCollector({
     receiverId,
