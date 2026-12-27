@@ -1389,7 +1389,7 @@ describe("永続送信キュー", () => {
         kinds: ["posts"] as const,
         mediaTypes: [],
       };
-      expect(await service.deliver(deliverable)).toMatchObject({ failed: 1 });
+      expect(await service.deliver(deliverable)).toMatchObject({ queued: 1 });
       expect(context.deliveries.queueCounts().failed).toBe(1);
       expect(context.deliveries.listQueueByPostIds(["1"])).toMatchObject([
         {
@@ -1434,7 +1434,7 @@ describe("永続送信キュー", () => {
           kinds: ["posts"],
           mediaTypes: [],
         }),
-      ).toMatchObject({ filtered: 1, sent: 0 });
+      ).toMatchObject({ filtered: 1, queued: 0 });
       enqueue(context, targetId, route.id, "pending", { queuedAt: "2020-01-01T00:00:00.000Z" });
       await applyRetentionInChunks({
         maintenance: context.maintenance,

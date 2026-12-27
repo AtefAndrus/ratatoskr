@@ -90,7 +90,7 @@ describe("投稿種別のフィルタ", () => {
           kinds: ["replies"],
           mediaTypes: [],
         }),
-      ).toEqual({ sent: 1, failed: 0, skipped: 0, filtered: 2 });
+      ).toEqual({ queued: 1, skipped: 0, filtered: 2 });
       expect(
         await service.deliver({
           ...base,
@@ -100,7 +100,8 @@ describe("投稿種別のフィルタ", () => {
           kinds: ["reposts", "quotes"],
           mediaTypes: [],
         }),
-      ).toEqual({ sent: 3, failed: 0, skipped: 0, filtered: 0 });
+      ).toEqual({ queued: 3, skipped: 0, filtered: 0 });
+      await service.waitForIdle();
       expect(sender.sent).toEqual([
         "all:reply",
         "all:repost-quote",
@@ -155,7 +156,7 @@ describe("投稿種別のフィルタ", () => {
           kinds: resolve,
           mediaTypes: [],
         }),
-      ).toEqual({ sent: 1, failed: 0, skipped: 0, filtered: 1 });
+      ).toEqual({ queued: 1, skipped: 0, filtered: 1 });
       expect(resolutions).toBe(0);
       expect(sender.sent.splice(0)).toEqual(["both:same"]);
 
@@ -169,8 +170,9 @@ describe("投稿種別のフィルタ", () => {
           kinds: resolve,
           mediaTypes: [],
         }),
-      ).toEqual({ sent: 2, failed: 0, skipped: 0, filtered: 1 });
+      ).toEqual({ queued: 2, skipped: 0, filtered: 1 });
       expect(resolutions).toBe(1);
+      await service.waitForIdle();
       expect(sender.sent).toEqual(["all:q", "no-posts:q"]);
 
       expect(
@@ -186,7 +188,8 @@ describe("投稿種別のフィルタ", () => {
           },
           mediaTypes: [],
         }),
-      ).toEqual({ sent: 3, failed: 0, skipped: 0, filtered: 0 });
+      ).toEqual({ queued: 3, skipped: 0, filtered: 0 });
+      await service.waitForIdle();
       expect(resolutions).toBe(2);
     } finally {
       context.db.close();

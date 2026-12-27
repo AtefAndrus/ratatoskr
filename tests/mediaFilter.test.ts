@@ -412,7 +412,7 @@ describe("メディアによる配信の絞り込み", () => {
           postUrl: "text-only",
           mediaTypes: [],
         }),
-      ).toMatchObject({ sent: 1, filtered: 1 });
+      ).toMatchObject({ queued: 1, filtered: 1 });
       expect(
         await service.deliver({
           ...base,
@@ -421,7 +421,7 @@ describe("メディアによる配信の絞り込み", () => {
           postUrl: "with-photo",
           mediaTypes: ["photo"],
         }),
-      ).toMatchObject({ sent: 2, filtered: 0 });
+      ).toMatchObject({ queued: 2, filtered: 0 });
       expect(
         await service.deliver({
           ...base,
@@ -430,7 +430,7 @@ describe("メディアによる配信の絞り込み", () => {
           postUrl: "unknown",
           mediaTypes: null,
         }),
-      ).toMatchObject({ sent: 1, filtered: 1 });
+      ).toMatchObject({ queued: 1, filtered: 1 });
 
       expect(sender.sent).toEqual([
         "all:text-only",
@@ -464,7 +464,7 @@ describe("メディアによる配信の絞り込み", () => {
       context.routes.add({ targetId: target, guildId: "g", channelId: "all" });
       expect(
         await service.deliver({ ...base, sourceRecordId: 1, postId: "1", postUrl: "a" }),
-      ).toMatchObject({ sent: 1 });
+      ).toMatchObject({ queued: 1 });
       expect(resolutions).toBe(0);
 
       context.routes.add({
@@ -475,8 +475,9 @@ describe("メディアによる配信の絞り込み", () => {
       });
       expect(
         await service.deliver({ ...base, sourceRecordId: 2, postId: "2", postUrl: "b" }),
-      ).toMatchObject({ sent: 2 });
+      ).toMatchObject({ queued: 2 });
       // 経路が 2 つあっても、解決は投稿ごとに 1 回で済む。
+      await service.waitForIdle();
       expect(resolutions).toBe(1);
     } finally {
       context.db.close();
@@ -515,7 +516,7 @@ describe("メディアによる配信の絞り込み", () => {
           kinds: ["reposts"],
           mediaTypes: resolve,
         }),
-      ).toMatchObject({ sent: 1, filtered: 1 });
+      ).toMatchObject({ queued: 1, filtered: 1 });
       expect(resolutions).toBe(0);
       expect(sender.sent).toEqual(["all-reposts:repost"]);
     } finally {
@@ -549,7 +550,7 @@ describe("メディアによる配信の絞り込み", () => {
             throw new Error("lookup failed");
           },
         }),
-      ).toMatchObject({ sent: 1, filtered: 1 });
+      ).toMatchObject({ queued: 1, filtered: 1 });
       expect(sender.sent).toEqual(["all:unresolved"]);
     } finally {
       context.db.close();
@@ -906,7 +907,7 @@ describe("内部 GraphQL 経路のメディア判定", () => {
       const deliverObserved = async (
         mediaTypesJson: string | null,
         fetchedAt: string,
-      ): Promise<{ sent: number; filtered: number; skipped: number }> => {
+      ): Promise<{ queued: number; filtered: number; skipped: number }> => {
         const stored = context.observations.recordObservation(observation(fetchedAt), [
           observedPost(mediaTypesJson),
         ]);
@@ -921,19 +922,19 @@ describe("内部 GraphQL 経路のメディア判定", () => {
       // 判定できなければキューに入れない。初出でない再観測でも判定材料は毎回渡るので、
       // 次の観測で読めれば送られる。
       expect(await deliverObserved(null, "2026-09-05T00:00:00.000Z")).toMatchObject({
-        sent: 0,
+        queued: 0,
         filtered: 1,
       });
       expect(sender.sent).toEqual([]);
 
       expect(await deliverObserved('["photo"]', "2026-09-05T00:01:00.000Z")).toMatchObject({
-        sent: 1,
+        queued: 1,
         filtered: 0,
       });
       expect(sender.sent).toEqual(["photo:https://x.com/example/status/500"]);
 
       expect(await deliverObserved('["photo"]', "2026-09-05T00:02:00.000Z")).toMatchObject({
-        sent: 0,
+        queued: 0,
         skipped: 1,
       });
       expect(sender.sent).toEqual(["photo:https://x.com/example/status/500"]);

@@ -7,13 +7,17 @@ export const DELIVERY_STATUSES = ["sent", "failed", "skipped_duplicate"] as cons
 export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 export type DeliveryQueueState = "pending" | "sending" | "failed" | "sent";
 
-export interface QueuedDelivery {
+export interface QueueKey {
   id: number;
-  targetId: number;
   routeId: number;
+  postId: string;
+  queuedAt: string;
+}
+
+export interface QueuedDelivery extends QueueKey {
+  targetId: number;
   guildId: string;
   channelId: string;
-  postId: string;
   postUrl: string;
   kindsJson: string;
   postCreatedAt: string;
@@ -21,7 +25,6 @@ export interface QueuedDelivery {
   sourceRecordId: number;
   state: DeliveryQueueState;
   attemptCount: number;
-  queuedAt: string;
   attemptedAt: string;
 }
 
@@ -101,31 +104,31 @@ export class DeliveryRepository {
 
   enqueueBatch(
     inputs: readonly NewQueuedDelivery[],
-    afterEnqueue: (queueIds: ReadonlyArray<number | null>) => void,
-  ): Array<number | null> {
+    afterEnqueue: (keys: ReadonlyArray<QueueKey | null>) => void,
+  ): Array<QueueKey | null> {
     return this.db
       .transaction(() => {
-        const queueIds = inputs.map((input) => this.enqueueWithinTransaction(input));
-        afterEnqueue(queueIds);
-        return queueIds;
+        const keys = inputs.map((input) => this.enqueueWithinTransaction(input));
+        afterEnqueue(keys);
+        return keys;
       })
       .immediate();
   }
 
-  private enqueueWithinTransaction(input: NewQueuedDelivery): number | null {
+  private enqueueWithinTransaction(input: NewQueuedDelivery): QueueKey | null {
     const existing = this.db
-      .query("SELECT id, state FROM delivery_queue WHERE route_id = $routeId AND post_id = $postId")
-      .get({ ...input }) as { id: number; state: DeliveryQueueState } | null;
+      .query("SELECT state FROM delivery_queue WHERE route_id = $routeId AND post_id = $postId")
+      .get({ ...input }) as { state: DeliveryQueueState } | null;
     if (existing?.state === "failed") {
-      this.db
+      return this.db
         .query(
           `UPDATE delivery_queue
            SET state = 'pending', source = $source, source_record_id = $sourceRecordId,
                updated_at = $queuedAt
-           WHERE route_id = $routeId AND post_id = $postId AND state = 'failed'`,
+           WHERE route_id = $routeId AND post_id = $postId AND state = 'failed'
+           RETURNING id, route_id AS routeId, post_id AS postId, created_at AS queuedAt`,
         )
-        .run({ ...input });
-      return existing.id;
+        .get({ ...input }) as QueueKey;
     }
     if (existing !== null) return null;
     const dedupeKey = `post:${input.postId}`;
@@ -153,10 +156,10 @@ export class DeliveryRepository {
            $targetId, $routeId, $postId, $postUrl, $kindsJson, $postCreatedAt,
            $source, $sourceRecordId, $state, $queuedAt, $queuedAt
          )
-         RETURNING id`,
+         RETURNING id, route_id AS routeId, post_id AS postId, created_at AS queuedAt`,
       )
-      .get({ ...input, state }) as { id: number };
-    return state === "sent" ? null : inserted.id;
+      .get({ ...input, state }) as QueueKey;
+    return state === "sent" ? null : inserted;
   }
 
   /**
@@ -177,21 +180,19 @@ export class DeliveryRepository {
       .run({ staleBefore, recoveredAt, ownIds: JSON.stringify(ownIds) });
   }
 
-  listReadyIds(): number[] {
-    return (
-      this.db
-        .query(
-          `SELECT queue.id
+  listReadyKeys(): QueueKey[] {
+    return this.db
+      .query(
+        `SELECT queue.id, queue.route_id AS routeId, queue.post_id AS postId, queue.created_at AS queuedAt
            FROM delivery_queue AS queue
            JOIN routes ON routes.id = queue.route_id
            WHERE queue.state IN ('pending', 'failed') AND routes.enabled = 1
            ORDER BY queue.post_created_at, queue.id`,
-        )
-        .all() as Array<{ id: number }>
-    ).map((row) => row.id);
+      )
+      .all() as QueueKey[];
   }
 
-  claimQueued(id: number, attemptedAt: string): QueuedDelivery | null {
+  claimQueued(key: QueueKey, attemptedAt: string): QueuedDelivery | null {
     return this.db
       .transaction(() => {
         const row = this.db
@@ -205,9 +206,10 @@ export class DeliveryRepository {
                   queue.created_at AS queuedAt
            FROM delivery_queue AS queue
            JOIN routes ON routes.id = queue.route_id
-           WHERE queue.id = $id AND queue.state IN ('pending', 'failed') AND routes.enabled = 1`,
+           WHERE queue.id = $id AND queue.route_id = $routeId AND queue.post_id = $postId
+             AND queue.created_at = $queuedAt AND queue.state IN ('pending', 'failed') AND routes.enabled = 1`,
           )
-          .get({ id }) as Omit<QueuedDelivery, "attemptedAt"> | null;
+          .get({ ...key }) as Omit<QueuedDelivery, "attemptedAt"> | null;
         if (row === null) return null;
         const changed = this.db
           .query(

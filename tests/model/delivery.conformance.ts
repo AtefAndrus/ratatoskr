@@ -4,6 +4,7 @@ import {
   DeliveryRepository,
   type DeliveryOutcome,
   type QueuedDelivery,
+  type QueueKey,
 } from "../../src/db/repositories/deliveries";
 import { DeliveryService, type SentPost } from "../../src/services/deliveryService";
 import { addTarget, createTestContext, type TestContext } from "../helpers/database";
@@ -53,12 +54,12 @@ class ControlledDeliveries extends DeliveryRepository {
     if (this.stage === "recover") super.recoverAbandoned(...args);
   }
 
-  override listReadyIds(): number[] {
-    return this.stage === "claim" ? super.listReadyIds() : [];
+  override listReadyKeys(): QueueKey[] {
+    return this.stage === "claim" ? super.listReadyKeys() : [];
   }
 
-  override claimQueued(id: number, attemptedAt: string): QueuedDelivery | null {
-    const delivery = super.claimQueued(id, attemptedAt);
+  override claimQueued(key: QueueKey, attemptedAt: string): QueuedDelivery | null {
+    const delivery = super.claimQueued(key, attemptedAt);
     if (delivery !== null) this.claimed.push(delivery);
     return delivery;
   }
@@ -273,15 +274,17 @@ class World {
   }
 
   /**
-   * 送る行の一覧を読んだ後にほかのプロセスが行を進めると、周回は送れない行の番号も `claimQueued` に渡す。
-   * 一覧の条件が無くても取得を拒むことを、番号を直接渡して確認する。
+   * 送る行の一覧を読んだ後にほかのプロセスが行を進めると、周回は送れない行のキーも `claimQueued` に渡す。
+   * 一覧の条件が無くても取得を拒むことを、キーを直接渡して確認する。
    */
   private claimDirectly(process: SimulatedProcess): void {
     const row = this.context.db
-      .query("SELECT id FROM delivery_queue WHERE state NOT IN ('pending', 'failed')")
-      .get() as { id: number } | null;
+      .query(
+        "SELECT id, route_id AS routeId, post_id AS postId, created_at AS queuedAt FROM delivery_queue WHERE state NOT IN ('pending', 'failed')",
+      )
+      .get() as QueueKey | null;
     if (row === null) return;
-    expect(process.deliveries.claimQueued(row.id, new Date().toISOString())).toBeNull();
+    expect(process.deliveries.claimQueued(row, new Date().toISOString())).toBeNull();
   }
 
   private async respond(attempt: Attempt, saved: boolean, settle: () => void): Promise<void> {

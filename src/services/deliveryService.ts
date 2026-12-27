@@ -5,6 +5,7 @@ import type {
   DeliveryRepository,
   DeliverySource,
   NewQueuedDelivery,
+  QueueKey,
   QueuedDelivery,
 } from "../db/repositories/deliveries";
 import type { GuildSettingsRepository } from "../db/repositories/guildSettings";
@@ -23,6 +24,11 @@ const SENDING_HEARTBEAT_MS = 30_000;
 /** 送信中の行の更新が途絶えてから、送信していたプロセスが止まったとみなすまでの時間。更新の 3 回の失敗まで待つ。 */
 const SENDING_STALE_MS = 2 * 60_000;
 
+// SQLite は投稿先の削除後にキュー行の番号を再利用するので、送信結果を保存するときと同じ項目で区別する。
+function queueIdentity({ id, routeId, postId, queuedAt }: QueueKey): string {
+  return JSON.stringify([id, routeId, postId, queuedAt]);
+}
+
 export interface DiscordPostSender {
   /** `sendKey` が同じ送信は、送り直しとみなして、二重に届かないようにする。 */
   sendPostUrl(channelId: string, postUrl: string, sendKey: string): Promise<SentPost>;
@@ -38,8 +44,7 @@ export interface EmbedRepairScheduler {
 }
 
 export interface DeliveryResult {
-  sent: number;
-  failed: number;
+  queued: number;
   skipped: number;
   /** 経路の種別設定で送らなかった件数。 */
   filtered: number;
@@ -86,6 +91,10 @@ interface PreparedPost {
  */
 export class DeliveryService {
   private draining: Promise<void> | null = null;
+  private retrying: Promise<void> | null = null;
+  private failedWhileWaiting: Set<string> | null = null;
+  private readonly scheduled = new Set<string>();
+  private stopping = false;
   /** 送信中か、送り終えたのに結果を保存できていない行。DB ではどちらも送信中なので、回収の対象から外す。 */
   private readonly unsettled = new Map<QueuedDelivery, DeliveryOutcome | null>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -99,16 +108,23 @@ export class DeliveryService {
   ) {}
 
   async run(signal: AbortSignal, intervalMs = DELIVERY_RETRY_INTERVAL_MS): Promise<void> {
+    signal.addEventListener(
+      "abort",
+      () => {
+        this.stopping = true;
+      },
+      { once: true },
+    );
     while (!signal.aborted) {
-      try {
-        await this.drain();
-      } catch (error) {
-        // 例外でループを抜けると、プロセスが動いている間は再試行が再開せず、/health にも表れない。
-        // デプロイ中に新旧のコンテナが同じ DB へ書くと、キュー行の取得が SQLITE_BUSY で失敗しうる。
-        logger.error("Delivery retry pass failed", { error });
-      }
+      await this.drain();
       await delay(intervalMs, undefined, { signal }).catch(() => undefined);
     }
+    this.stopping = true;
+    await this.waitForIdle();
+  }
+
+  async waitForIdle(): Promise<void> {
+    await this.draining;
   }
 
   async deliver(
@@ -123,22 +139,22 @@ export class DeliveryService {
     attemptedAt: string,
     afterEnqueue: () => void = () => undefined,
   ): Promise<DeliveryResult> {
-    const result: DeliveryResult = { sent: 0, failed: 0, skipped: 0, filtered: 0 };
+    const result: DeliveryResult = { queued: 0, skipped: 0, filtered: 0 };
     const candidates: Array<{ input: NewQueuedDelivery; reobserved: boolean }> = [];
     for (const post of posts) {
       const { reobserved, queueInputs, filtered } = await this.prepare(post, attemptedAt);
       result.filtered += filtered;
       for (const input of queueInputs) candidates.push({ input, reobserved });
     }
-    const enqueued: Array<{ id: number; routeId: number; postId: string }> = [];
+    const enqueued: QueueKey[] = [];
     let recordedDuplicates = 0;
     this.deliveries.enqueueBatch(
       candidates.map(({ input }) => input),
-      (queueIds) => {
+      (keys) => {
         for (const [index, { input, reobserved }] of candidates.entries()) {
-          const id = queueIds[index];
-          if (id !== null && id !== undefined) {
-            enqueued.push({ id, routeId: input.routeId, postId: input.postId });
+          const key = keys[index];
+          if (key !== null && key !== undefined) {
+            enqueued.push(key);
             continue;
           }
           result.skipped += 1;
@@ -156,12 +172,8 @@ export class DeliveryService {
       },
     );
     metrics.increment("delivery.skipped_duplicate", recordedDuplicates);
-    await this.drainEnqueued(enqueued.map(({ id }) => id));
-    for (const { routeId, postId } of enqueued) {
-      const state = this.deliveries.queueState(routeId, postId);
-      if (state === "sent") result.sent += 1;
-      else if (state === "failed") result.failed += 1;
-    }
+    result.queued = enqueued.length;
+    if (enqueued.length > 0) void this.schedule(enqueued);
     return result;
   }
 
@@ -225,14 +237,48 @@ export class DeliveryService {
   }
 
   async drain(): Promise<void> {
-    if (this.draining !== null) return await this.draining;
-    this.draining = this.drainReady().finally(() => {
-      this.draining = null;
+    this.retrying ??= this.schedule(null).finally(() => {
+      this.retrying = null;
     });
-    return await this.draining;
+    await this.retrying;
+  }
+
+  private schedule(keys: readonly QueueKey[] | null): Promise<void> {
+    if (this.stopping) return Promise.resolve();
+    const previous = this.draining;
+    if (keys !== null) {
+      for (const key of keys) this.scheduled.add(queueIdentity(key));
+    } else if (previous !== null) {
+      this.failedWhileWaiting = new Set();
+    }
+    const pass = this.sendAfter(previous, keys).finally(() => {
+      if (this.draining === pass) this.draining = null;
+    });
+    this.draining = pass;
+    return pass;
+  }
+
+  private async sendAfter(
+    previous: Promise<void> | null,
+    keys: readonly QueueKey[] | null,
+  ): Promise<void> {
+    if (previous !== null) await previous;
+    if (keys !== null) {
+      for (const key of keys) this.scheduled.delete(queueIdentity(key));
+    }
+    if (this.stopping) return;
+    try {
+      if (keys === null) await this.drainReady();
+      else await this.sendReady(keys);
+    } catch (error) {
+      // DB が一時的にロックされても、後続の投入と定期再送を続ける。
+      logger.error("Delivery pass failed", { error });
+    }
   }
 
   private async drainReady(): Promise<void> {
+    const excluded = this.failedWhileWaiting;
+    this.failedWhileWaiting = null;
     this.saveUnsavedOutcomes();
     noteActivity("delivery.recoverAbandoned");
     const nowMs = Date.now();
@@ -241,27 +287,26 @@ export class DeliveryService {
       new Date(nowMs).toISOString(),
       [...this.unsettled.keys()].map(({ id }) => id),
     );
-    noteActivity("delivery.listReadyIds");
-    const readyIds = this.deliveries.listReadyIds();
-    await this.sendReadyIds(readyIds);
+    noteActivity("delivery.listReadyKeys");
+    const ready = this.deliveries.listReadyKeys();
+    await this.sendReady(
+      excluded === null ? ready : ready.filter((key) => !excluded.has(queueIdentity(key))),
+    );
   }
 
-  private async drainEnqueued(ids: readonly number[]): Promise<void> {
-    while (this.draining !== null) await this.draining;
-    this.draining = this.sendReadyIds(ids).finally(() => {
-      this.draining = null;
-    });
-    await this.draining;
-  }
-
-  private async sendReadyIds(readyIds: readonly number[]): Promise<void> {
-    for (const id of readyIds) {
-      noteActivity(`delivery.claimQueued ${id}`);
-      const queued = this.deliveries.claimQueued(id, new Date().toISOString());
+  private async sendReady(readyKeys: readonly QueueKey[]): Promise<void> {
+    for (const key of readyKeys) {
+      if (this.stopping) break;
+      // 一覧を読んだ後にも失敗分が再投入される。定期再送で先に試すと、失敗直後に投入分でまた送ってしまう。
+      if (this.scheduled.has(queueIdentity(key))) continue;
+      noteActivity(`delivery.claimQueued ${key.id}`);
+      const queued = this.deliveries.claimQueued(key, new Date().toISOString());
       if (queued === null) continue;
       this.unsettled.set(queued, null);
       this.heartbeat ??= setInterval(() => this.keepUnsettled(), SENDING_HEARTBEAT_MS);
       const outcome = await this.send(queued);
+      // 定期再送が順番を待つ間に失敗した分まで同じ周回で拾うと、失敗直後にまた送ってしまう。
+      if (outcome.status === "failed") this.failedWhileWaiting?.add(queueIdentity(queued));
       this.unsettled.set(queued, outcome);
       // 保存に失敗しても抜けない。残りの行を送り、この結果は後で保存し直す。
       this.saveOutcome(queued, outcome);

@@ -7,6 +7,7 @@ import {
   InternalPollCollector,
 } from "../src/pipeline/internalPollCollector";
 import { DeliveryService } from "../src/services/deliveryService";
+import { clearRecentLogs, getRecentLogs } from "../src/utils/logger";
 import { AdaptivePollScheduler } from "../src/x/adaptivePollScheduler";
 import type { InternalTimelineFetchResult } from "../src/x/internalGraphql";
 import {
@@ -18,7 +19,7 @@ import {
   type TestContext,
 } from "./helpers/database";
 import { timelinePost, timelineResult } from "./helpers/timeline";
-import { advanceTimers } from "./helpers/timers";
+import { advanceTimers, flushPromises } from "./helpers/timers";
 
 describe("内部 GraphQL からの Discord 通知", () => {
   test("投稿先の登録前の投稿は送らず、登録後の投稿だけを送る", async () => {
@@ -38,7 +39,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
         attemptedAt: "2026-09-04T00:01:10.000Z",
       });
 
-      expect(result).toEqual({ sent: 1, failed: 0, skipped: 0, filtered: 1, suppressed: 0 });
+      expect(result).toEqual({ queued: 1, skipped: 0, filtered: 1, suppressed: 0 });
       expect(sender.sent).toEqual(["discord-channel:https://x.com/example/status/101"]);
     } finally {
       context.db.close();
@@ -52,8 +53,9 @@ describe("内部 GraphQL からの Discord 通知", () => {
       context.routes.add({ targetId: target, guildId: "g", channelId: "discord-channel" });
       setRouteCreatedAt(context, target, "2026-09-04T00:00:30.000Z");
       const sender = createRecordingSender();
+      const delivery = new DeliveryService(context.routes, context.deliveries, sender);
       await deliverNewInternalPosts({
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
+        delivery,
         target: { id: target, handle: "example" },
         posts: [
           createPost(1, "200", "2026-09-04T00:01:00.000Z", ["repost"], ["199"], "origin_user"),
@@ -61,6 +63,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
         ],
         attemptedAt: "2026-09-04T00:01:10.000Z",
       });
+      await delivery.waitForIdle();
       expect(sender.sent).toEqual([
         "discord-channel:https://x.com/origin_user/status/199",
         "discord-channel:https://x.com/i/web/status/198",
@@ -125,7 +128,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
       await deliverObserved(receiverA, ["1"]);
       expect(sender.sent).toEqual(["c:https://x.com/example/status/1"]);
 
-      expect(await deliverObserved(receiverA, ["1"])).toMatchObject({ sent: 0, skipped: 1 });
+      expect(await deliverObserved(receiverA, ["1"])).toMatchObject({ queued: 0, skipped: 1 });
       expect(skippedRows()).toBe(0);
 
       await deliverObserved(receiverB, ["1"]);
@@ -143,14 +146,18 @@ describe("内部 GraphQL からの Discord 通知", () => {
     }
   });
 
-  test("収集ループは DB の監視対象を読み直し、観測を保存して新規投稿を配信する", async () => {
+  test("送信の応答を待つ間も次の監視対象を取得する", async () => {
+    jest.useFakeTimers({ now: Date.parse("2026-09-06T00:00:00Z") });
     const context = createTestContext();
     try {
       const receiverId = addReceiver(context);
       const target = addTarget(context, { userId: "42", handle: "example" });
       context.routes.add({ targetId: target, guildId: "g", channelId: "c1" });
+      context.routes.add({ targetId: target, guildId: "g", channelId: "c2" });
       setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
       const sender = createRecordingSender();
+      addTarget(context, { userId: "43", handle: "other" });
+      const gate = Promise.withResolvers<void>();
       const controller = new AbortController();
       const fetched: string[] = [];
       const client = {
@@ -159,7 +166,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
           handle: string;
         }): Promise<InternalTimelineFetchResult> {
           fetched.push(input.handle);
-          controller.abort();
+          if (fetched.length === 2) controller.abort();
           return timelineResult({
             variables: { userId: input.userId },
             regularPostIds: ["500"],
@@ -176,21 +183,40 @@ describe("内部 GraphQL からの Discord 通知", () => {
         targets: context.targets,
         observations: context.observations,
         backlog: context.backlog,
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
+        delivery: new DeliveryService(context.routes, context.deliveries, {
+          async sendPostUrl(channel, url, key) {
+            const sent = await sender.sendPostUrl(channel, url, key);
+            await gate.promise;
+            return sent;
+          },
+        }),
         selectTargets: (targets) => targets,
       });
 
-      await collector.run(controller.signal);
+      clearRecentLogs();
+      const running = collector.run(controller.signal);
+      await advanceTimers(10_000);
+      controller.abort();
+      await running;
 
-      expect(fetched).toEqual(["example"]);
-      expect(sender.sent).toEqual(["c1:https://x.com/example/status/500"]);
+      expect(fetched).toEqual(["example", "other"]);
+      const log = getRecentLogs().find((line) => line.includes("Internal poll found new posts"));
+      expect(log).toMatch(/"deliveryQueued":2\b/);
+      expect(context.deliveries.queueCounts().sending).toBe(1);
+      gate.resolve();
+      await flushPromises();
+      expect(sender.sent).toEqual([
+        "c1:https://x.com/example/status/500",
+        "c2:https://x.com/example/status/500",
+      ]);
       expect(collector.snapshot()).toMatchObject({
-        targets: ["example"],
+        targets: ["example", "other"],
         rateLimitRemaining: 49,
         lastError: null,
       });
-      expect(context.observations.listRecent(10)).toHaveLength(1);
+      expect(context.observations.listRecent(10)).toHaveLength(2);
     } finally {
+      jest.useRealTimers();
       context.db.close();
     }
   });

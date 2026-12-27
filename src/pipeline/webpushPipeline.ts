@@ -54,8 +54,8 @@ export function postLookupFromPost(post: {
 }
 
 /**
- * AutoPush から受け取った 1 フレームを、生フレーム保存 → 復号 → 解析 → 通知主体の確定 → 配信の順に処理する。
- * 戻り値は AutoPush への ACK コード (100: 処理済, 101: 復号不能, 102: 配信失敗)。
+ * AutoPush から受け取った 1 フレームを、生フレーム保存 → 復号 → 解析 → 通知主体の確定 → キューへの投入の順に処理する。
+ * 戻り値は AutoPush への ACK コード (100: キューへの保存を含む処理済み, 101: 復号不能)。
  */
 export class WebPushPipeline {
   constructor(private readonly deps: WebPushPipelineDependencies) {}
@@ -184,7 +184,7 @@ export class WebPushPipeline {
         : async () => (await lookup.get()).kinds;
     const mediaTypes: MediaTypesSource =
       lookup === null ? null : async () => (await lookup.get()).mediaTypes;
-    const result = await this.deps.delivery.deliver({
+    await this.deps.delivery.deliver({
       source: "webpush",
       sourceRecordId: notificationId,
       targetId: target.id,
@@ -194,7 +194,7 @@ export class WebPushPipeline {
       kinds,
       mediaTypes,
     });
-    return result.failed > 0 ? 102 : 100;
+    return 100;
   }
 
   private async lookUpAuthor(postId: string): Promise<string | null> {

@@ -7,13 +7,246 @@ import {
   createRecordingSender,
   createTestContext,
   enqueueDelivery,
+  setRouteCreatedAt,
   type TestContext,
 } from "./helpers/database";
+import { advanceTimers, flushPromises } from "./helpers/timers";
 
 const NOW = new Date("2026-09-05T00:00:00.000Z");
 const SENT_ONCE = ["c:https://x.com/example/status/1"];
 
 describe("送信の結果の保存", () => {
+  for (const removeSending of [false, true]) {
+    test(`投稿先を消してキューの番号を使い回しても、新着を投入順に一度ずつ試す (送信中の投稿先も削除: ${removeSending})`, async () => {
+      await withRoute(async (context, routeId, targetId) => {
+        const other = addTarget(context, { handle: "other" });
+        context.routes.add({ targetId: other, guildId: "g", channelId: "other" });
+        setRouteCreatedAt(context, other, "2026-09-01T00:00:00Z");
+        setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+        const gate = Promise.withResolvers<void>();
+        const calls: string[] = [];
+        const service = new DeliveryService(context.routes, context.deliveries, {
+          async sendPostUrl(_, url) {
+            calls.push(url);
+            await gate.promise;
+            throw new Error("Discord down");
+          },
+        });
+        const submit = (postId: string, target = targetId) =>
+          service.deliver(
+            {
+              targetId: target,
+              postId,
+              postUrl: postId,
+              source: "webpush",
+              sourceRecordId: Number(postId),
+              kinds: ["posts"],
+              mediaTypes: [],
+            },
+            NOW.toISOString(),
+          );
+        await submit("1");
+        await submit("2", other);
+        const old = context.deliveries.listQueueByPostIds(["2"])[0]!;
+        expect(context.deliveries.queueState(routeId, "1")).toBe("sending");
+        context.routes.remove(other, "other");
+        if (removeSending) {
+          context.routes.remove(targetId, "c");
+          context.routes.add({ targetId, guildId: "g", channelId: "new" });
+          setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+        }
+        await submit("5");
+        await submit("4");
+        const reused = removeSending ? "4" : "5";
+        expect(context.deliveries.listQueueByPostIds([reused])[0]?.id).toBe(old.id);
+        expect(context.deliveries.claimQueued(old, NOW.toISOString())).toBeNull();
+        gate.resolve();
+        await service.waitForIdle();
+        expect(calls).toEqual(["1", "5", "4"]);
+        expect(
+          context.deliveries.listQueueByPostIds(["5", "4"]).map((row) => row.attemptCount),
+        ).toEqual([1, 1]);
+      });
+    });
+  }
+
+  test("定期再送の途中で失敗分を再検出したら、先に投入した新着に続けて一度だけ送る", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+      enqueue(context, targetId, routeId, "1");
+      const failed = claim(context, targetId, routeId, "2");
+      context.deliveries.recordAttempt(failed, {
+        status: "failed",
+        error: "Discord down",
+        finishedAt: NOW.toISOString(),
+      });
+      const gate = Promise.withResolvers<void>();
+      const calls: string[] = [];
+      const service = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl(_, url) {
+          calls.push(url.split("/").at(-1) ?? "");
+          await gate.promise;
+          throw new Error("Discord down");
+        },
+      });
+      const retry = service.drain();
+      expect(context.deliveries.queueState(routeId, "1")).toBe("sending");
+      for (const postId of ["3", "2"]) {
+        await service.deliver({
+          targetId,
+          postId,
+          postUrl: postId,
+          createdAt: NOW.toISOString(),
+          source: "webpush",
+          sourceRecordId: Number(postId),
+          kinds: ["posts"],
+          mediaTypes: [],
+        });
+      }
+      gate.resolve();
+      await retry;
+      await service.waitForIdle();
+      expect(calls).toEqual(["1", "3", "2"]);
+    });
+  });
+
+  test("定期再送の順番待ち中に失敗した分は次の周回に回し、新着は投入順に送る", async () => {
+    jest.useFakeTimers({ now: NOW });
+    await withRoute(async (context, routeId, targetId) => {
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+      const gate = Promise.withResolvers<void>();
+      const calls: string[] = [];
+      const service = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl(_, url) {
+          calls.push(url);
+          await gate.promise;
+          throw new Error("Discord down");
+        },
+      });
+      const submit = (postId: string) =>
+        service.deliver({
+          targetId,
+          postId,
+          postUrl: postId,
+          createdAt: new Date(NOW.getTime() + Number(postId) * 1000).toISOString(),
+          source: "webpush",
+          sourceRecordId: Number(postId),
+          kinds: ["posts"],
+          mediaTypes: [],
+        });
+      const stop = new AbortController();
+      const running = service.run(stop.signal);
+      try {
+        await flushPromises();
+        await submit("1");
+        await advanceTimers(30_000);
+        expect(context.deliveries.queueState(routeId, "1")).toBe("sending");
+        await submit("3");
+        await submit("2");
+        gate.resolve();
+        await advanceTimers(29_999);
+        expect(calls).toEqual(["1", "3", "2"]);
+        await advanceTimers(1);
+        expect(calls).toEqual(["1", "3", "2", "1", "2", "3"]);
+        expect(states(context)).toEqual({ "1": "failed", "2": "failed", "3": "failed" });
+      } finally {
+        stop.abort();
+        gate.resolve();
+        await running;
+      }
+    });
+  });
+
+  test("再送中に投入した投稿を投入順に送り、再送終了から 30 秒後に次の再送を始める", async () => {
+    jest.useFakeTimers({ now: NOW });
+    await withRoute(async (context, routeId, targetId) => {
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+      enqueue(context, targetId, routeId, "4");
+      enqueue(context, targetId, routeId, "1");
+      context.db.run(
+        "UPDATE delivery_queue SET post_created_at = '2026-09-04T00:00:00.000Z' WHERE post_id = '1'",
+      );
+      const gate = Promise.withResolvers<void>();
+      const calls: string[] = [];
+      const service = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl(_, url) {
+          calls.push(url.split("/").at(-1) ?? "");
+          if (calls.length === 1) {
+            await gate.promise;
+            throw new Error("Discord down");
+          }
+          return { messageId: "m", embedLinks: null };
+        },
+      });
+      const stop = new AbortController();
+      const running = service.run(stop.signal);
+      try {
+        for (const postId of ["3", "2"]) {
+          await service.deliver({
+            targetId,
+            postId,
+            postUrl: postId,
+            source: "webpush",
+            sourceRecordId: Number(postId),
+            kinds: ["posts"],
+            mediaTypes: [],
+          });
+        }
+        await advanceTimers(31_000);
+        expect(calls).toEqual(["1"]);
+        gate.resolve();
+        await advanceTimers(29_999);
+        expect(calls).toEqual(["1", "4", "3", "2"]);
+        await advanceTimers(1);
+        expect(calls).toEqual(["1", "4", "3", "2", "1"]);
+      } finally {
+        stop.abort();
+        gate.resolve();
+        await running;
+      }
+    });
+  });
+
+  test("停止時は送信中の結果を保存し、停止中の投入と未着手の行は次回に残す", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      enqueue(context, targetId, routeId, "1");
+      enqueue(context, targetId, routeId, "2");
+      const gate = Promise.withResolvers<void>();
+      const service = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl() {
+          await gate.promise;
+          return { messageId: "m", embedLinks: null };
+        },
+      });
+      const stop = new AbortController();
+      let finished = false;
+      const running = service.run(stop.signal).finally(() => {
+        finished = true;
+      });
+      stop.abort();
+      await service.deliver({
+        targetId,
+        postId: "3",
+        postUrl: "3",
+        source: "webpush",
+        sourceRecordId: 3,
+        kinds: ["posts"],
+        mediaTypes: [],
+      });
+      expect(states(context)).toEqual({ "1": "sending", "2": "pending", "3": "pending" });
+      await flushPromises();
+      expect(finished).toBe(false);
+      gate.resolve();
+      await running;
+      expect(states(context)).toEqual({ "1": "sent", "2": "pending", "3": "pending" });
+      await new DeliveryService(
+        context.routes,
+        context.deliveries,
+        createRecordingSender(),
+      ).drain();
+      expect(states(context)).toEqual({ "1": "sent", "2": "sent", "3": "sent" });
+    });
+  });
   afterEach(() => {
     jest.useRealTimers();
     setSystemTime();
@@ -287,7 +520,7 @@ describe("遅れて届いた送信の結果", () => {
         "2026-09-05T00:05:00.000Z",
         [],
       );
-      const second = context.deliveries.claimQueued(first.id, "2026-09-05T00:05:01.000Z")!;
+      const second = context.deliveries.claimQueued(first, "2026-09-05T00:05:01.000Z")!;
       const finishedAt = "2026-09-05T00:05:02.000Z";
 
       context.deliveries.recordAttempt(first, { status: "failed", error: "late", finishedAt });
@@ -367,8 +600,8 @@ function claim(
   at = NOW.toISOString(),
 ): QueuedDelivery {
   enqueue(context, targetId, routeId, postId, at);
-  const { id } = context.deliveries.listQueueByPostIds([postId])[0]!;
-  return context.deliveries.claimQueued(id, at)!;
+  const key = context.deliveries.listQueueByPostIds([postId])[0]!;
+  return context.deliveries.claimQueued(key, at)!;
 }
 
 /** 結果の保存を、送信履歴へ書いた後で `times` 回だけ失敗させる。 */

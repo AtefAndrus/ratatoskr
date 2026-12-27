@@ -61,8 +61,8 @@ describe("投稿 URL のドメイン設定", () => {
       expect(
         await service.deliver({ ...post, source: "internal_graphql", sourceRecordId: 2 }),
       ).toEqual({
-        sent: 0,
-        failed: 0,
+        queued: 0,
+
         skipped: 2,
         filtered: 0,
       });
