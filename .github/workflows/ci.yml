@@ -44,7 +44,7 @@ jobs:
           fi
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
-          version: "2026.12.16"
+          version: "2026.12.17"
           install_args: bun
       - run: bun install --frozen-lockfile
       - run: bun run format:check
@@ -94,7 +94,7 @@ jobs:
       - if: matrix.check == 'Delivery' || contains(matrix.check, ' conform ')
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
-          version: "2026.12.16"
+          version: "2026.12.17"
           install_args: bun
       - run: bash scripts/model-check.sh ${{ matrix.check }}
 
