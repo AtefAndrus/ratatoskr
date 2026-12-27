@@ -83,19 +83,20 @@ jobs:
       # 1 つが失敗しても、ほかの結果を出す。
       fail-fast: false
       matrix:
-        # scripts/model-check.sh の一覧にあるモデルをすべて並べる。
-        check: [Delivery, Backlog tlc, Backlog conform]
+        # scripts/model-check.sh の一覧にある検査をすべて並べる。
+        # prettier-ignore
+        check: [Delivery, Backlog tlc progress, Backlog tlc safety, Backlog conform single, Backlog conform pair]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+      - if: matrix.check == 'Delivery' || contains(matrix.check, ' conform ')
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: "2026.12.16"
           install_args: bun
-      - run: bun install --frozen-lockfile
-      - run: bun run model:check ${{ matrix.check }}
+      - run: bash scripts/model-check.sh ${{ matrix.check }}
 
   # ブランチ保護は単一の必須チェック名 "ci" を要求する。ジョブを増減しても保護設定を触らずに済むよう、
   # ここで全ジョブの結果を 1 つに束ねる。
