@@ -10,7 +10,6 @@ import {
   postIdAt,
   setRouteCreatedAt,
 } from "./helpers/database";
-import { flushPromises } from "./helpers/timers";
 
 describe("DeliveryService", () => {
   test("Web Push と内部 GraphQL で同じ投稿を検出しても一度だけ送る", async () => {
@@ -84,6 +83,8 @@ describe("DeliveryService", () => {
           new Date().toISOString(),
         ),
       ).toEqual({ queued: 1, skipped: 1, filtered: 1 });
+      await service.waitForIdle();
+      expect(context.deliveries.listRecent(10, "sent")).toHaveLength(2);
 
       expect(sender.sent).toEqual([
         "c:https://x.com/example/status/1",
@@ -132,7 +133,9 @@ describe("DeliveryService", () => {
         skipped: 2,
         filtered: 0,
       });
+      await service.waitForIdle();
 
+      expect(context.deliveries.listRecent(10, "sent")).toHaveLength(4);
       expect(
         context.deliveries
           .listRecent(10, "skipped_duplicate")
@@ -233,7 +236,7 @@ describe("DeliveryService", () => {
     const context = createTestContext();
     try {
       const target = addTarget(context, { handle: "example" });
-      context.routes.add({ targetId: target, guildId: "g", channelId: "c1" });
+      const { route } = context.routes.add({ targetId: target, guildId: "g", channelId: "c1" });
       let shouldFail = true;
       const sender = {
         async sendPostUrl(): Promise<{ messageId: string; embedLinks: null }> {
@@ -253,8 +256,12 @@ describe("DeliveryService", () => {
       };
 
       expect(await service.deliver(post)).toEqual({ queued: 1, skipped: 0, filtered: 0 });
+      await service.waitForIdle();
       shouldFail = false;
       expect(await service.deliver(post)).toEqual({ queued: 1, skipped: 0, filtered: 0 });
+      await service.waitForIdle();
+      expect(context.deliveries.listRecent(10, "sent")).toHaveLength(1);
+      expect(context.deliveries.queueState(route.id, "1")).toBe("sent");
       expect(context.deliveries.listRecent(10, "failed")).toHaveLength(1);
     } finally {
       context.db.close();
@@ -329,6 +336,7 @@ describe("DeliveryService", () => {
         kinds: ["posts"],
         mediaTypes: [],
       });
+      await service.waitForIdle();
       shouldFail = false;
       const listReadyIds = context.deliveries.listReadyIds.bind(context.deliveries);
       let calls = 0;
@@ -377,6 +385,7 @@ describe("DeliveryService", () => {
         mediaTypes: [],
       });
 
+      await service.waitForIdle();
       expect(sender.sent).toEqual(["c1:a1", "c2:a1", "c1:b2"]);
     } finally {
       context.db.close();
@@ -408,6 +417,7 @@ describe("DeliveryService", () => {
         "2026-09-05T00:00:00.000Z",
       );
 
+      await service.waitForIdle();
       expect(result).toEqual({ queued: 1, skipped: 0, filtered: 2 });
       expect(sender.sent).toEqual([`c:https://x.com/example/status/${after}`]);
     } finally {
@@ -437,7 +447,8 @@ describe("DeliveryService", () => {
         })),
         "2026-09-05T00:00:00.000Z",
       );
-      await flushPromises();
+      await service.waitForIdle();
+      expect(context.deliveries.listRecent(10, "sent")).toHaveLength(2);
       expect(sender.sent).toEqual(ids.slice(1).map((id) => `c:https://x.com/example/status/${id}`));
     } finally {
       context.db.close();

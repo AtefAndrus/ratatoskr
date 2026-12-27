@@ -52,8 +52,9 @@ describe("内部 GraphQL からの Discord 通知", () => {
       context.routes.add({ targetId: target, guildId: "g", channelId: "discord-channel" });
       setRouteCreatedAt(context, target, "2026-09-04T00:00:30.000Z");
       const sender = createRecordingSender();
+      const delivery = new DeliveryService(context.routes, context.deliveries, sender);
       await deliverNewInternalPosts({
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
+        delivery,
         target: { id: target, handle: "example" },
         posts: [
           createPost(1, "200", "2026-09-04T00:01:00.000Z", ["repost"], ["199"], "origin_user"),
@@ -61,6 +62,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
         ],
         attemptedAt: "2026-09-04T00:01:10.000Z",
       });
+      await delivery.waitForIdle();
       expect(sender.sent).toEqual([
         "discord-channel:https://x.com/origin_user/status/199",
         "discord-channel:https://x.com/i/web/status/198",

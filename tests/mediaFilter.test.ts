@@ -477,6 +477,7 @@ describe("メディアによる配信の絞り込み", () => {
         await service.deliver({ ...base, sourceRecordId: 2, postId: "2", postUrl: "b" }),
       ).toMatchObject({ queued: 2 });
       // 経路が 2 つあっても、解決は投稿ごとに 1 回で済む。
+      await service.waitForIdle();
       expect(resolutions).toBe(1);
     } finally {
       context.db.close();

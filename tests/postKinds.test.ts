@@ -10,7 +10,6 @@ import {
   createRecordingSender,
   createTestContext,
 } from "./helpers/database";
-import { flushPromises } from "./helpers/timers";
 
 async function failingResolver(): Promise<readonly ["posts"]> {
   throw new Error("lookup failed");
@@ -102,7 +101,7 @@ describe("投稿種別のフィルタ", () => {
           mediaTypes: [],
         }),
       ).toEqual({ queued: 3, skipped: 0, filtered: 0 });
-      await flushPromises();
+      await service.waitForIdle();
       expect(sender.sent).toEqual([
         "all:reply",
         "all:repost-quote",
@@ -173,6 +172,7 @@ describe("投稿種別のフィルタ", () => {
         }),
       ).toEqual({ queued: 2, skipped: 0, filtered: 1 });
       expect(resolutions).toBe(1);
+      await service.waitForIdle();
       expect(sender.sent).toEqual(["all:q", "no-posts:q"]);
 
       expect(
@@ -189,6 +189,7 @@ describe("投稿種別のフィルタ", () => {
           mediaTypes: [],
         }),
       ).toEqual({ queued: 3, skipped: 0, filtered: 0 });
+      await service.waitForIdle();
       expect(resolutions).toBe(2);
     } finally {
       context.db.close();

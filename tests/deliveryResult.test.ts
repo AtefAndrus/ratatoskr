@@ -10,12 +10,48 @@ import {
   setRouteCreatedAt,
   type TestContext,
 } from "./helpers/database";
-import { advanceTimers } from "./helpers/timers";
+import { advanceTimers, flushPromises } from "./helpers/timers";
 
 const NOW = new Date("2026-09-05T00:00:00.000Z");
 const SENT_ONCE = ["c:https://x.com/example/status/1"];
 
 describe("送信の結果の保存", () => {
+  test("定期再送の予約後に入った新着を投入順に一度ずつ試す", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+      const gate = Promise.withResolvers<void>();
+      const calls: string[] = [];
+      const service = new DeliveryService(context.routes, context.deliveries, {
+        async sendPostUrl(_, url) {
+          calls.push(url);
+          await gate.promise;
+          throw new Error("Discord down");
+        },
+      });
+      const submit = (postId: string) =>
+        service.deliver({
+          targetId,
+          postId,
+          postUrl: postId,
+          createdAt: new Date(NOW.getTime() + Number(postId) * 1000).toISOString(),
+          source: "webpush",
+          sourceRecordId: Number(postId),
+          kinds: ["posts"],
+          mediaTypes: [],
+        });
+      await submit("1");
+      const retry = service.drain();
+      expect(context.deliveries.queueState(routeId, "1")).toBe("sending");
+      await submit("3");
+      await submit("2");
+      gate.resolve();
+      await retry;
+      await service.waitForIdle();
+      expect(calls).toEqual(["1", "1", "3", "2"]);
+      expect(states(context)).toEqual({ "1": "failed", "2": "failed", "3": "failed" });
+    });
+  });
+
   test("再送中に投入した投稿を投入順に送り、再送終了から 30 秒後に次の再送を始める", async () => {
     jest.useFakeTimers({ now: NOW });
     await withRoute(async (context, routeId, targetId) => {
@@ -78,7 +114,10 @@ describe("送信の結果の保存", () => {
         },
       });
       const stop = new AbortController();
-      const running = service.run(stop.signal);
+      let finished = false;
+      const running = service.run(stop.signal).finally(() => {
+        finished = true;
+      });
       stop.abort();
       await service.deliver({
         targetId,
@@ -90,6 +129,8 @@ describe("送信の結果の保存", () => {
         mediaTypes: [],
       });
       expect(states(context)).toEqual({ "1": "sending", "2": "pending", "3": "pending" });
+      await flushPromises();
+      expect(finished).toBe(false);
       gate.resolve();
       await running;
       expect(states(context)).toEqual({ "1": "sent", "2": "pending", "3": "pending" });

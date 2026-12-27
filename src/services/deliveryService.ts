@@ -86,6 +86,7 @@ interface PreparedPost {
 export class DeliveryService {
   private draining: Promise<void> | null = null;
   private retrying: Promise<void> | null = null;
+  private readonly scheduledIds = new Set<number>();
   private stopping = false;
   /** 送信中か、送り終えたのに結果を保存できていない行。DB ではどちらも送信中なので、回収の対象から外す。 */
   private readonly unsettled = new Map<QueuedDelivery, DeliveryOutcome | null>();
@@ -112,6 +113,10 @@ export class DeliveryService {
       await delay(intervalMs, undefined, { signal }).catch(() => undefined);
     }
     this.stopping = true;
+    await this.waitForIdle();
+  }
+
+  async waitForIdle(): Promise<void> {
     await this.draining;
   }
 
@@ -234,6 +239,9 @@ export class DeliveryService {
   private schedule(ids: readonly number[] | null): Promise<void> {
     if (this.stopping) return Promise.resolve();
     const previous = this.draining;
+    if (ids !== null) {
+      for (const id of ids) this.scheduledIds.add(id);
+    }
     const pass = this.sendAfter(previous, ids).finally(() => {
       if (this.draining === pass) this.draining = null;
     });
@@ -246,6 +254,9 @@ export class DeliveryService {
     ids: readonly number[] | null,
   ): Promise<void> {
     if (previous !== null) await previous;
+    if (ids !== null) {
+      for (const id of ids) this.scheduledIds.delete(id);
+    }
     if (this.stopping) return;
     try {
       if (ids === null) await this.drainReady();
@@ -266,7 +277,8 @@ export class DeliveryService {
       [...this.unsettled.keys()].map(({ id }) => id),
     );
     noteActivity("delivery.listReadyIds");
-    const readyIds = this.deliveries.listReadyIds();
+    // 定期再送の順番待ち中に投入された行まで拾うと、投入順が崩れ、失敗直後に投入分で再送してしまう。
+    const readyIds = this.deliveries.listReadyIds().filter((id) => !this.scheduledIds.has(id));
     await this.sendReadyIds(readyIds);
   }
 
