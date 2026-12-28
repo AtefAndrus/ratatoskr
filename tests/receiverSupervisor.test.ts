@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, jest, type Mock, spyOn, test } from "bun:test";
 
 import * as autopush from "../src/autopush/client";
 import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
+import * as webPushKeys from "../src/webpush/keys";
 import * as clientTransactionId from "../src/x/clientTransactionId";
 import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
 import { addReceiver, addTarget, createTestContext, type TestContext } from "./helpers/database";
@@ -172,6 +173,9 @@ describe("監視対象の設定で X とやり取りした記録", () => {
 
 const SYNC_INTERVAL_MS = 60_000;
 
+/** 本物の鍵の生成は別スレッドで動くので、偽の時計を進める間に終わるとは限らない。 */
+const PUSH_KEYS = { privateKeyJwk: {}, publicKey: "p256dh", authSecret: "secret" };
+
 /** 投稿を含まない、成功した取得の応答。 */
 const EMPTY_TIMELINE = {
   data: { user: { result: { timeline: { timeline: { instructions: [] } } } } },
@@ -188,6 +192,10 @@ interface Supervised {
   respondWith: (status: number, csrfToken?: string) => void;
   /** 次からの取得に応答を返さずに止める。戻り値を呼ぶと、止めた応答を返す。 */
   holdResponses: () => () => void;
+  /** 動いている AutoPush の受信を、サーバーが新しい UAID を返したことにして切る。購読の取り直しが始まる。 */
+  changeUaid: () => void;
+  /** AutoPush の購読の取り直し。使うテストが応答を決める。 */
+  register: Mock<typeof autopush.registerAutopush>;
   /** その csrfToken での取得の回数がこの数になるまで時刻を進める。最後の取得は、応答の処理が済んだとは限らない。 */
   advanceToPoll: (count: number, csrfToken?: string) => Promise<void>;
 }
@@ -233,15 +241,23 @@ async function supervise(
   const statuses = new Map<string, number>();
   const unexpected: string[] = [];
   const gates: Array<PromiseWithResolvers<void>> = [];
+  const disconnects: Array<(error: Error) => void> = [];
+  const register = spyOn(autopush, "registerAutopush").mockImplementation(async () => {
+    unexpected.push("registerAutopush");
+    throw new Error("予定に無い登録");
+  });
   const spies = [
+    register,
     spyOn(autopush, "listenAutopush").mockImplementation(async (session, _onMessage, signal) => {
       listening.push(session.uaid);
-      await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
-      listening.pop();
-    }),
-    spyOn(autopush, "registerAutopush").mockImplementation(async () => {
-      unexpected.push("registerAutopush");
-      throw new Error("予定に無い登録");
+      try {
+        await new Promise((resolve, reject) => {
+          signal?.addEventListener("abort", resolve, { once: true });
+          disconnects.push(reject);
+        });
+      } finally {
+        listening.pop();
+      }
     }),
     spyOn(InternalGraphqlConfigurationProvider.prototype, "get").mockResolvedValue({
       operations: {
@@ -300,6 +316,8 @@ async function supervise(
         gates.push(gate);
         return gate.resolve;
       },
+      changeUaid: () => disconnects.at(-1)?.(new autopush.AutopushUaidChangedError("new-uaid")),
+      register,
       advanceToPoll: async (count, csrfToken = "csrf") => {
         const polled = () => polls.filter((poll) => poll.csrfToken === csrfToken).length;
         await advanceUntil(() => polled() >= count);
@@ -403,6 +421,59 @@ describe("認証の切れた受信アカウントの担当", () => {
       (context) => {
         for (const handle of handles) addTarget(context, { handle });
         for (const label of labels) addReadyReceiver(context, label, label);
+      },
+    );
+  });
+});
+
+describe("受信アカウントの購読の取り直し", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("取り直しに失敗したら、5 分空けるまで次の接続も取り直しもしない", async () => {
+    await supervise(async ({ listening, changeUaid, register }) => {
+      const keys = spyOn(webPushKeys, "generateWebPushKeys").mockResolvedValue(PUSH_KEYS);
+      register.mockRejectedValue(new Error("AutoPush down"));
+      try {
+        changeUaid();
+        await advanceTimers(5 * 60_000 - 1_000);
+        expect(register).toHaveBeenCalledTimes(1);
+        expect(listening).toEqual([]);
+
+        await advanceTimers(2_000);
+        expect(listening).toEqual(["uaid"]);
+      } finally {
+        keys.mockRestore();
+      }
+    });
+  });
+
+  test("取り直した購読の登録を X へ出さなければ、認証が回復したことにしない", async () => {
+    const alerts: string[] = [];
+    await supervise(
+      async ({ context, listening, respondWith, changeUaid, register }) => {
+        respondWith(401);
+        await advanceUntil(() => alerts.length > 0);
+        // 同じ DB を開いた別のプロセスが、購読の保存の直後に登録済みにした状態。このプロセスは X へ要求を出さない。
+        context.db.run(`CREATE TRIGGER registered_elsewhere AFTER UPDATE OF push_uaid ON receivers
+          BEGIN UPDATE receivers SET push_registered_at = '2026-09-05T00:00:00.000Z' WHERE id = NEW.id; END`);
+        const keys = spyOn(webPushKeys, "generateWebPushKeys").mockResolvedValue(PUSH_KEYS);
+        register.mockResolvedValue({
+          uaid: "next-uaid",
+          channelId: "channel",
+          endpoint: "https://push.example/2",
+        });
+        try {
+          changeUaid();
+          await advanceUntil(() => listening.includes("next-uaid"));
+          expect(alerts).toEqual([expect.stringContaining("認証が切れている")]);
+        } finally {
+          keys.mockRestore();
+        }
+      },
+      async (message) => {
+        alerts.push(message);
       },
     );
   });

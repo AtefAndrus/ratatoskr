@@ -149,6 +149,36 @@ describe("DeliveryService", () => {
     }
   });
 
+  test("送信済みの記録だけが残る投稿は、重複として記録して送らない", async () => {
+    const context = createTestContext();
+    try {
+      const targetId = addTarget(context, { handle: "example" });
+      context.routes.add({ targetId, guildId: "g", channelId: "c" });
+      const sender = createRecordingSender();
+      const service = new DeliveryService(context.routes, context.deliveries, sender);
+      const post = {
+        source: "internal_graphql" as const,
+        sourceRecordId: 1,
+        targetId,
+        postId: "1",
+        postUrl: "https://x.com/example/status/1",
+        kinds: ["posts"] as const,
+        mediaTypes: [],
+      };
+      await service.deliver(post);
+      await service.waitForIdle();
+      // 送信キューの表ができる前の DB には、重複排除の記録だけがある。
+      context.db.run("DELETE FROM delivery_queue");
+
+      expect(await service.deliver(post)).toEqual({ queued: 0, skipped: 1, filtered: 0 });
+      await service.waitForIdle();
+      expect(sender.sent).toHaveLength(1);
+      expect(context.deliveries.listRecent(10, "skipped_duplicate")).toHaveLength(1);
+    } finally {
+      context.db.close();
+    }
+  });
+
   test("投入と一緒に行う保存が失敗したら、投入も重複の記録も残さず、送らない", async () => {
     const context = createTestContext();
     metrics.reset();

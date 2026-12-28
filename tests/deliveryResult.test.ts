@@ -247,6 +247,66 @@ describe("送信の結果の保存", () => {
       expect(states(context)).toEqual({ "1": "sent", "2": "sent", "3": "sent" });
     });
   });
+
+  test("停止の指示を受けた後で始めたら、投入だけして送らない", async () => {
+    await withRoute(async (context, routeId, targetId) => {
+      setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+      const sender = createRecordingSender();
+      const service = new DeliveryService(context.routes, context.deliveries, sender);
+      const stop = new AbortController();
+      stop.abort();
+      await service.run(stop.signal);
+      await deliverPost(service, targetId, "1");
+      await flushPromises();
+      expect(sender.sent).toEqual([]);
+      expect(context.deliveries.queueState(routeId, "1")).toBe("pending");
+    });
+  });
+
+  test("停止は、定期再送の外で始めた送信の結果を保存するまで終わらない", async () => {
+    await withRunningSend(async ({ context, stop, running, gate }) => {
+      let finished = false;
+      void running.finally(() => {
+        finished = true;
+      });
+      stop.abort();
+      await flushPromises();
+      expect(finished).toBe(false);
+      gate.resolve();
+      await running;
+      expect(states(context)).toEqual({ "1": "sent" });
+    });
+  });
+
+  test("停止の指示の後の再送の呼び出しは、送信中の投稿を待たずに返る", async () => {
+    await withRunningSend(async ({ service, stop, gate }) => {
+      stop.abort();
+      let returned = false;
+      const retry = service.drain().finally(() => {
+        returned = true;
+      });
+      await flushPromises();
+      expect(returned).toBe(true);
+      gate.resolve();
+      await retry;
+    });
+  });
+
+  test("停止の前から順番を待っていた定期再送は、停止の後にキューの行を変えない", async () => {
+    await withRunningSend(async ({ context, routeId, targetId, service, stop, running, gate }) => {
+      // 送信していたプロセスが止まって残った行。定期再送が走れば、送信待ちに戻す。
+      claim(context, targetId, routeId, "2", "2026-09-05T00:00:00.000Z");
+      context.db.run(
+        "UPDATE delivery_queue SET updated_at = '2000-01-01T00:00:00.000Z' WHERE post_id = '2'",
+      );
+      const retry = service.drain();
+      stop.abort();
+      gate.resolve();
+      await retry;
+      await running;
+      expect(states(context)).toEqual({ "1": "sent", "2": "sending" });
+    });
+  });
   afterEach(() => {
     jest.useRealTimers();
     setSystemTime();
@@ -588,6 +648,56 @@ function enqueue(
     source: "internal_graphql",
     sourceRecordId: Number(postId),
     queuedAt,
+  });
+}
+
+function deliverPost(service: DeliveryService, targetId: number, postId: string) {
+  return service.deliver({
+    targetId,
+    postId,
+    postUrl: postId,
+    createdAt: NOW.toISOString(),
+    source: "webpush",
+    sourceRecordId: Number(postId),
+    kinds: ["posts"],
+    mediaTypes: [],
+  });
+}
+
+interface RunningSend {
+  context: TestContext;
+  routeId: number;
+  targetId: number;
+  service: DeliveryService;
+  stop: AbortController;
+  running: Promise<void>;
+  /** 解くと、止めている送信が成功する。 */
+  gate: PromiseWithResolvers<void>;
+}
+
+/** 定期再送が次の周回を待つ間に投入した投稿の送信を、途中で止めた状態を作る。 */
+async function withRunningSend(run: (send: RunningSend) => Promise<void>): Promise<void> {
+  await withRoute(async (context, routeId, targetId) => {
+    setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
+    const gate = Promise.withResolvers<void>();
+    const service = new DeliveryService(context.routes, context.deliveries, {
+      async sendPostUrl() {
+        await gate.promise;
+        return { messageId: "m", embedLinks: null };
+      },
+    });
+    const stop = new AbortController();
+    const running = service.run(stop.signal);
+    try {
+      await flushPromises();
+      await deliverPost(service, targetId, "1");
+      expect(context.deliveries.queueState(routeId, "1")).toBe("sending");
+      await run({ context, routeId, targetId, service, stop, running, gate });
+    } finally {
+      stop.abort();
+      gate.resolve();
+      await running;
+    }
   });
 }
 
