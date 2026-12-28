@@ -70,7 +70,7 @@ Node.js 24 以上が要る。
 
 - 引数を省くと、origin/main との分岐点からの `src/` の変更だけを調べる。先に origin/main を fetch する。
 - ファイル全体や一部は `bun run mutation src/services/deliveryService.ts:240-320 tests/deliveryResult.test.ts` のように指定する。行の範囲を省くとファイル全体になり、テストを省くと Mutator が関係するテストを選ぶ。テストを指定するときは、その行を確認するファイルをすべて挙げる。範囲に重なる変更は隣の行にも及びうるので、関数全体を指定する。
-- Bun の runner は実験的である。全件は `tmp/mutation/mutation.json` にある。点数を見る前に、RuntimeError (runner の失敗) が無いことを確かめる。読むのは Survived (テストが通った) と NoCoverage (どのテストも通らない) である。
+- Bun の runner は実験的である。全件は `tmp/mutation/mutation.json` にある。点数を見る前に、RuntimeError (runner の失敗) が無いことを確認する。読むのは Survived (テストが通った) と NoCoverage (どのテストも通らない) である。
 - `JOBS` は同時に動かすセッション数である (既定は 6、worker は合計 8 まで)。混んでいるマシンでは、遅いだけのテストが「気付いた」や Timeout に数えられるので、数が怪しければ `JOBS` を減らして測り直す。
 - 表示された変更を 1 つずつ読み、利用者、保存したデータ、外部への要求が影響を受けるものにだけテストを足す。ログの文、呼び出し側が必ず上書きする既定値、どちらでも同じ動きをするコードには足さない。
 - 手で実行する道具で、目標の点数は決めない。残してよい変更が多く表示されるためである。
