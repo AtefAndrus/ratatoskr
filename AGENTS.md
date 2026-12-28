@@ -14,6 +14,7 @@ bun run check        # format:check, lint, typecheck, test, lint:md をまとめ
 bun run format       # oxfmt (Markdown は対象外。markdownlint-cli2 が format:md で整形する)
 bun run lint:fix     # oxlint --type-aware --fix
 bun test             # bun:test
+bun run mutation     # 変異テスト (「Mutation testing」の節。check と CI には含まれない)
 bun run model:check  # formal/ の TLA+ モデルの検査と、コードとの照合 (Java 11 以降が要る。check には含まれない)。引数に Delivery か Backlog を渡すと、そのモデルだけ
 ```
 
@@ -61,6 +62,18 @@ bun run model:check  # formal/ の TLA+ モデルの検査と、コードとの�
 - DB は `openDatabase(":memory:")`、HTTP は `fetchImplementation` 引数、Discord 送信は `DiscordPostSender` の偽実装で差し替える。DB、内部 GraphQL の取得結果、X のユーザー照会の応答、Web Push の鍵と暗号文の共通の組み立てが `tests/helpers/` にある。
 - 実ネットワークに出るテストは書かない。
 - 送信キューの状態の変え方 (`deliveryService.ts` と `deliveries.ts`) を変えるときは `formal/Delivery.tla`、補完の進め方 (`backlog.ts` と `internalPollCollector.ts`) を変えるときは `formal/Backlog.tla` も同じ変更に合わせて `bun run model:check` を通す。モデルの遷移を実際のコードで再生するので、状態の変わり方が食い違うと CI の `model-check` が落ちる。モデルが示す条件と、合わせ方は [docs/verification.md](docs/verification.md) にある。
+
+## Mutation testing
+
+`bun run mutation` は、コードをわざと壊し、テストが気付くかを `@mizchi/mutator` で調べる。
+Node.js 24 以上が要る。
+
+- 引数を省くと、origin/main との分岐点からの `src/` の変更だけを調べる。先に origin/main を fetch する。
+- ファイル全体や一部は `bun run mutation src/services/deliveryService.ts:240-320 tests/deliveryResult.test.ts` のように指定する。行の範囲を省くとファイル全体になり、テストを省くと Mutator が関係するテストを選ぶ。テストを指定するときは、その行を確認するファイルをすべて挙げる。範囲に重なる変更は隣の行にも及びうるので、関数全体を指定する。
+- Bun の runner は実験的である。全件は `tmp/mutation/mutation.json` にある。点数を見る前に、RuntimeError (runner の失敗) が無いことを確認する。読むのは Survived (テストが通った) と NoCoverage (どのテストも通らない) である。
+- `JOBS` は同時に動かすセッション数である (既定は 6、worker は合計 8 まで)。混んでいるマシンでは、遅いだけのテストが「気付いた」や Timeout に数えられるので、数が怪しければ `JOBS` を減らして測り直す。
+- 表示された変更を 1 つずつ読み、利用者、保存したデータ、外部への要求が影響を受けるものにだけテストを足す。ログの文、呼び出し側が必ず上書きする既定値、どちらでも同じ動きをするコードには足さない。
+- 手で実行する道具で、目標の点数は決めない。残してよい変更が多く表示されるためである。
 
 ## Git
 
