@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.10.2] - 2026-12-28
+
+
+### Dependencies
+
+- Update dependency jdx/mise to v2026.12.16 (#155)
+- Update dependency discord.js to v14.29.0 (#156)
+- Update jdx/mise-action action to v5.7.0 (#157)
+- Update dependency jdx/mise to v2026.12.17 (#160)
+
+
+### Fixed
+
+- Discord の応答待ちで取得と通知処理が止まるのを防ぐ (#159)
+
+
 ## [0.10.1] - 2026-12-26
 
 
@@ -455,6 +471,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.10.2]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.1...v0.9.2
