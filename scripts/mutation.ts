@@ -9,6 +9,8 @@ const targets = args.filter((arg) => arg.startsWith("src/"));
 const tests = args.filter((arg) => !arg.startsWith("src/"));
 if (args.length && !targets.length) throw new Error("Specify a source file under src/");
 const root = join(import.meta.dir, "..");
+// bun test がテストとして実行するファイル名。
+const testFile = /[._](test|spec)\.[cm]?[jt]sx?$/;
 const copy = mkdtempSync(join(tmpdir(), "ratatoskr-mutation-"));
 try {
   const listed = await $`git ls-files -co --exclude-standard -z`.cwd(root).text();
@@ -25,7 +27,7 @@ try {
     if (!files.includes(test)) throw new Error(`Unknown test: ${test}`);
   }
   for (const path of files) {
-    if (tests.length && path.includes(".test.") && !tests.includes(path)) continue;
+    if (tests.length && testFile.test(path) && !tests.includes(path)) continue;
     cpSync(join(root, path), join(copy, path));
   }
   symlinkSync(join(root, "node_modules"), join(copy, "node_modules"));
