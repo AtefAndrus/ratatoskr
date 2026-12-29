@@ -8,7 +8,7 @@ import { clearRecentLogs, getRecentLogs } from "../src/utils/logger";
 import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
 import { XPushRegistrationError } from "../src/x/pushRegistration";
 import { addReceiver, createTestContext, type TestContext } from "./helpers/database";
-import { advanceTimers } from "./helpers/timers";
+import { useFakeTimers, useRealTimers, advanceTimers } from "./helpers/timers";
 
 const LOGIN_URL = "https://x.com/i/api/1.1/notifications/settings/login.json";
 
@@ -435,7 +435,7 @@ describe("ReceiverSupervisor が用意する購読", () => {
 
   test("購読を取り直して X への登録に失敗したら同じ購読で再試行する", async () => {
     const context = createTestContext();
-    jest.useFakeTimers();
+    useFakeTimers();
     try {
       const id = addSubscribedReceiver(context);
       context.receivers.markPushRegistered(
@@ -456,7 +456,7 @@ describe("ReceiverSupervisor が用意する購読", () => {
       expect(result.uaids).toEqual(["uaid", "uaid-1"]);
       expect(result.registeredAt).toEqual(context.receivers.getById(id)?.push?.registeredAt);
     } finally {
-      jest.useRealTimers();
+      useRealTimers();
       context.db.close();
     }
   });

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 
 import { BacklogRepository } from "../src/db/repositories/backlog";
 import type { StoredTargetPost } from "../src/db/repositories/internalGraphql";
@@ -19,7 +19,7 @@ import {
   type TestContext,
 } from "./helpers/database";
 import { timelinePost, timelineResult } from "./helpers/timeline";
-import { advanceTimers, flushPromises } from "./helpers/timers";
+import { useFakeTimers, useRealTimers, advanceTimers, flushPromises } from "./helpers/timers";
 
 describe("内部 GraphQL からの Discord 通知", () => {
   test("投稿先の登録前の投稿は送らず、登録後の投稿だけを送る", async () => {
@@ -147,7 +147,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
   });
 
   test("送信の応答を待つ間も次の監視対象を取得する", async () => {
-    jest.useFakeTimers({ now: Date.parse("2026-09-06T00:00:00Z") });
+    useFakeTimers({ now: Date.parse("2026-09-06T00:00:00Z") });
     const context = createTestContext();
     try {
       const receiverId = addReceiver(context);
@@ -216,7 +216,7 @@ describe("内部 GraphQL からの Discord 通知", () => {
       });
       expect(context.observations.listRecent(10)).toHaveLength(2);
     } finally {
-      jest.useRealTimers();
+      useRealTimers();
       context.db.close();
     }
   });
@@ -475,14 +475,14 @@ describe("定期の取得の間隔", () => {
   const NOW = new Date("2026-09-05T00:00:00.000Z");
 
   afterEach(() => {
-    jest.useRealTimers();
+    useRealTimers();
     setSystemTime();
   });
 
   test("取得が例外で終わっても、失敗の間隔を空けて取得を続ける", async () => {
     const context = createTestContext();
     const controller = new AbortController();
-    jest.useFakeTimers({ now: NOW });
+    useFakeTimers({ now: NOW });
     try {
       addTarget(context, { userId: "42", handle: "example" });
       const elapsedMs: number[] = [];
@@ -510,7 +510,7 @@ describe("定期の取得の間隔", () => {
   test("取得中に担当から外れた対象は、予定からも外す", async () => {
     const context = createTestContext();
     const controller = new AbortController();
-    jest.useFakeTimers({ now: NOW });
+    useFakeTimers({ now: NOW });
     try {
       const removed = addTarget(context, { userId: "42", handle: "removed" });
       addTarget(context, { userId: "43", handle: "kept" });

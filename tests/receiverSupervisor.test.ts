@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, type Mock, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, type Mock, spyOn, test } from "bun:test";
 
 import * as autopush from "../src/autopush/client";
 import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
@@ -6,7 +6,7 @@ import * as webPushKeys from "../src/webpush/keys";
 import * as clientTransactionId from "../src/x/clientTransactionId";
 import { InternalGraphqlConfigurationProvider } from "../src/x/internalGraphqlConfiguration";
 import { addReceiver, addTarget, createTestContext, type TestContext } from "./helpers/database";
-import { advanceTimers } from "./helpers/timers";
+import { useFakeTimers, useRealTimers, advanceTimers } from "./helpers/timers";
 import { userResponse } from "./helpers/xUser";
 
 const SUMMARY = '{"receiver":"receiver-a","handle":"example"}';
@@ -232,7 +232,7 @@ async function supervise(
     addReadyReceiver(context, "receiver-a", "csrf");
   },
 ): Promise<void> {
-  jest.useFakeTimers();
+  useFakeTimers();
   const context = createTestContext();
   prepare(context);
 
@@ -336,7 +336,7 @@ async function supervise(
 
 describe("受信アカウントの変更の反映", () => {
   afterEach(() => {
-    jest.useRealTimers();
+    useRealTimers();
   });
 
   test("認証情報を更新したら、受信のループを新しい認証情報の 1 本に入れ替える", async () => {
@@ -379,7 +379,7 @@ describe("受信アカウントの変更の反映", () => {
 
 describe("認証の切れた受信アカウントの担当", () => {
   afterEach(() => {
-    jest.useRealTimers();
+    useRealTimers();
   });
 
   test("取得を拒否され続けた受信アカウントの監視対象は、残りの受信アカウントが取得し始める", async () => {
@@ -428,7 +428,7 @@ describe("認証の切れた受信アカウントの担当", () => {
 
 describe("受信アカウントの購読の取り直し", () => {
   afterEach(() => {
-    jest.useRealTimers();
+    useRealTimers();
   });
 
   test("取り直しに失敗したら、5 分空けるまで次の接続も取り直しもしない", async () => {
@@ -481,7 +481,7 @@ describe("受信アカウントの購読の取り直し", () => {
 
 describe("受信アカウントの認証切れの通知", () => {
   afterEach(() => {
-    jest.useRealTimers();
+    useRealTimers();
   });
 
   test("取得が 3 回続けて拒否されたら 1 回だけ知らせ、取得できたら回復を知らせる", async () => {

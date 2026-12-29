@@ -46,7 +46,7 @@ export async function withFakeAutopush(
     sockets.push(socket);
     return socket;
   }) as never);
-  Object.assign(webSocket, { OPEN, CONNECTING, CLOSED });
+  if (!("OPEN" in webSocket)) Object.assign(webSocket, { OPEN, CONNECTING, CLOSED });
   try {
     await run(sockets);
   } finally {

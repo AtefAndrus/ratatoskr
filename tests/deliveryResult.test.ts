@@ -10,7 +10,7 @@ import {
   setRouteCreatedAt,
   type TestContext,
 } from "./helpers/database";
-import { advanceTimers, flushPromises } from "./helpers/timers";
+import { useFakeTimers, useRealTimers, advanceTimers, flushPromises } from "./helpers/timers";
 
 const NOW = new Date("2026-09-05T00:00:00.000Z");
 const SENT_ONCE = ["c:https://x.com/example/status/1"];
@@ -111,7 +111,7 @@ describe("送信の結果の保存", () => {
   });
 
   test("定期再送の順番待ち中に失敗した分は次の周回に回し、新着は投入順に送る", async () => {
-    jest.useFakeTimers({ now: NOW });
+    useFakeTimers({ now: NOW });
     await withRoute(async (context, routeId, targetId) => {
       setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
       const gate = Promise.withResolvers<void>();
@@ -158,7 +158,7 @@ describe("送信の結果の保存", () => {
   });
 
   test("再送中に投入した投稿を投入順に送り、再送終了から 30 秒後に次の再送を始める", async () => {
-    jest.useFakeTimers({ now: NOW });
+    useFakeTimers({ now: NOW });
     await withRoute(async (context, routeId, targetId) => {
       setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00Z");
       enqueue(context, targetId, routeId, "4");
@@ -308,7 +308,7 @@ describe("送信の結果の保存", () => {
     });
   });
   afterEach(() => {
-    jest.useRealTimers();
+    useRealTimers();
     setSystemTime();
   });
 
@@ -404,7 +404,7 @@ describe("送信の結果の保存", () => {
 
   test("保存し直すまで行を更新し続け、ほかのプロセスに回収させない", async () => {
     await withRoute(async (context, routeId, targetId) => {
-      jest.useFakeTimers({ now: NOW });
+      useFakeTimers({ now: NOW });
       enqueue(context, targetId, routeId, "1");
       const restore = failSaving(context, Number.POSITIVE_INFINITY);
       const service = new DeliveryService(
@@ -428,7 +428,7 @@ describe("送信の結果の保存", () => {
 
   test("ほかの行の結果を保存できても、保存できていない行の更新を止めない", async () => {
     await withRoute(async (context, routeId, targetId) => {
-      jest.useFakeTimers({ now: NOW });
+      useFakeTimers({ now: NOW });
       enqueue(context, targetId, routeId, "1");
       enqueue(context, targetId, routeId, "2");
       failSaving(context, 1);
@@ -449,7 +449,7 @@ describe("送信の結果の保存", () => {
 
   test("送信が長引いている間は行を更新し続け、ほかのプロセスに回収させない", async () => {
     await withRoute(async (context, routeId, targetId) => {
-      jest.useFakeTimers({ now: NOW });
+      useFakeTimers({ now: NOW });
       enqueue(context, targetId, routeId, "1");
       let finish: (() => void) | undefined;
       const sending = new DeliveryService(context.routes, context.deliveries, {
@@ -475,7 +475,7 @@ describe("送信の結果の保存", () => {
 
   test("前の送信を終えた後でも、長引く送信の間は行を更新し続ける", async () => {
     await withRoute(async (context, routeId, targetId) => {
-      jest.useFakeTimers({ now: NOW });
+      useFakeTimers({ now: NOW });
       const accepted = Promise.withResolvers<void>();
       const sending = new DeliveryService(context.routes, context.deliveries, {
         async sendPostUrl(_channelId, postUrl) {
@@ -501,7 +501,7 @@ describe("送信の結果の保存", () => {
 
   test("送信中の行の更新に失敗しても、例外を外へ出さずに送信の結果を保存する", async () => {
     await withRoute(async (context, routeId, targetId) => {
-      jest.useFakeTimers({ now: NOW });
+      useFakeTimers({ now: NOW });
       enqueue(context, targetId, routeId, "1");
       let touches = 0;
       context.deliveries.touchSending = () => {
