@@ -92,6 +92,24 @@ export class TargetRepository {
       .immediate();
   }
 
+  /**
+   * 投稿先を外し、投稿先が残らなければ監視も止める。
+   * 途中で失敗したときに、投稿先が無いのに監視だけが続く状態を残さない。
+   */
+  unregister(
+    id: number,
+    removeRoute: () => { removed: boolean; remaining: number },
+  ): { removed: boolean; disabled: boolean } {
+    return this.db
+      .transaction(() => {
+        const { removed, remaining } = removeRoute();
+        const disabled = remaining === 0;
+        if (disabled) this.setEnabled(id, false);
+        return { removed, disabled };
+      })
+      .immediate();
+  }
+
   listAll(): TargetRecord[] {
     return (this.db.query(`${SELECT_TARGET} ORDER BY id`).all() as RawTarget[]).map(toRecord);
   }

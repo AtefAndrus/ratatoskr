@@ -160,19 +160,17 @@ export class WatchService {
 
   remove(input: { handle: string; channelId: string }): WatchRemoveResult {
     const target = this.findTargetToRemove(input.handle);
-    if (target === null || !this.routes.remove(target.id, input.channelId)) {
-      return { removed: false, targetDisabled: false };
-    }
-    let targetDisabled = false;
-    if (this.routes.countByTarget(target.id) === 0) {
-      // 経路が無くなった対象はポーリングを止める。X 側のフォローは解除しない (Web Push の再有効化を速くするため)。
-      this.targets.setEnabled(target.id, false);
-      targetDisabled = true;
-    }
+    if (target === null) return { removed: false, targetDisabled: false };
+    // X 側のフォローは解除しない (Web Push の再有効化を速くするため)。
+    const { removed, disabled } = this.targets.unregister(target.id, () => ({
+      removed: this.routes.remove(target.id, input.channelId),
+      remaining: this.routes.countByTarget(target.id),
+    }));
+    if (!removed) return { removed: false, targetDisabled: false };
     logger.info("Watch route removed", { target: target.handle, channelId: input.channelId });
     return {
       removed: true,
-      targetDisabled,
+      targetDisabled: disabled,
       userId: target.userId,
       handle: target.handle,
       displayName: target.displayName,
