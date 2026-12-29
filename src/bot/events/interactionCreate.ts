@@ -190,12 +190,18 @@ async function handleAdd(
   const me = interaction.guild?.members.me ?? null;
   const permissions =
     me === null || !("permissionsFor" in channel) ? null : channel.permissionsFor(me);
-  if (
-    permissions !== null &&
-    !permissions.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])
-  ) {
-    await respondError(interaction, `<#${channel.id}> に Bot の閲覧権限と送信権限がありません。`);
-    return;
+  if (permissions !== null) {
+    // スレッドの権限は親チャンネルから継承するが、スレッドの中では SendMessages は効かない。
+    const [send, sendLabel] = channel.isThread()
+      ? [PermissionFlagsBits.SendMessagesInThreads, "スレッドでの送信権限"]
+      : [PermissionFlagsBits.SendMessages, "送信権限"];
+    if (!permissions.has([PermissionFlagsBits.ViewChannel, send])) {
+      await respondError(
+        interaction,
+        `<#${channel.id}> に Bot の閲覧権限と${sendLabel}がありません。`,
+      );
+      return;
+    }
   }
   const kinds: Partial<RouteKinds> = {};
   for (const kind of POST_KINDS) {
