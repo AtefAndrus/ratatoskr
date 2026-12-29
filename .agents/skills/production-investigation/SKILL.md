@@ -20,6 +20,7 @@ Discord への投稿、`/watch` での設定変更、`bun run cli` の `receiver
 
 ## 1. 宛先と動作中の版
 
+linked worktree では、先に `mise run setup` を実行する。依存を入れ、main の worktree にだけある `.ops` のリンクを作る。
 管理 API はリポジトリのルートで `bun run cli admin <path> [query]` を使って叩く (例: `bun run cli admin /admin/observations "target=beta_lab&limit=1000"`)。
 署名と鍵の読み込みは CLI が行う。
 `bun run` は実行するコマンドを標準エラーに 1 行出すので、`jq` には標準出力だけを渡す。
@@ -34,7 +35,6 @@ CLI と同じ読み込みで origin (スキーム、host、ポート) だけを�
 bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(new URL(process.env.ADMIN_BASE_URL || "http://localhost:3000").origin)'
 ```
 
-linked worktree では、先に `mise run setup` を実行する。依存を入れ、main の worktree にだけある `.ops` のリンクを作る。
 最初の要求の前に、リポジトリの直下の `.ops/README.md` (デプロイ先に固有の手順。運用者が置き、git の対象外) を読む。
 読めたら、そこが名指すデプロイ先の宛先と origin が一致することを確認し、一致しなければ叩かずにユーザーに知らせる。
 読めなければ、報告に「デプロイ先の手順を読めなかった」と書き、origin がデプロイ先かをユーザーに確認してから叩く。

@@ -15,7 +15,8 @@ description = "Install dependencies and initialize environment file"
 # skill が読めるように同じ先へのリンクを作る。
 run = """
 root="$(git rev-parse --show-toplevel)" || exit 1
-main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+common="$(git rev-parse --path-format=absolute --git-common-dir)" || exit 1
+main="$(dirname "$common")"
 if [ "$main" = "$root" ]; then bun install || exit 1; else bun install --ignore-scripts || exit 1; fi
 if [ ! -f .env ]; then cp .env.example .env || exit 1; fi
 if [ "$main" != "$root" ] && [ -L "$main/.ops" ] && [ ! -e .ops ] && [ ! -L .ops ]; then
