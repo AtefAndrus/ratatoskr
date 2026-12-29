@@ -112,11 +112,11 @@ function fakeCommand(input: CommandInput): {
   return { interaction: interaction as unknown as Interaction, calls, isIdle: () => !busy };
 }
 
-function channelWithout(missing?: PermissionsString): object {
-  const permissions = new PermissionsBitField(["ViewChannel", "SendMessages"]);
+function channelWith(permissions: PermissionsString[], isThread = false): object {
   return {
     ...CHANNEL,
-    permissionsFor: () => (missing === undefined ? permissions : permissions.remove(missing)),
+    isThread: () => isThread,
+    permissionsFor: () => new PermissionsBitField(permissions),
   };
 }
 
@@ -369,12 +369,15 @@ describe("watch コマンドの応答", () => {
   test("add は Bot の権限と media の値を確認し、だめなら公開の応答を消して本人だけに断る", async () => {
     await withHandler(async ({ context, execute }) => {
       addReceiver(context);
-      for (const missing of ["ViewChannel", "SendMessages"] as const) {
+      for (const permissions of [
+        ["SendMessages"],
+        ["ViewChannel", "SendMessagesInThreads"],
+      ] satisfies PermissionsString[][]) {
         expect(
           await execute({
             subcommand: "add",
             strings: { account: "example" },
-            channel: channelWithout(missing),
+            channel: channelWith(permissions),
             botMember: {},
           }),
         ).toEqual([
@@ -387,7 +390,7 @@ describe("watch コマンドの応答", () => {
         await execute({
           subcommand: "add",
           strings: { account: "example", media: "unknown" },
-          channel: channelWithout(),
+          channel: channelWith(["ViewChannel", "SendMessages"]),
           botMember: {},
         }),
       ).toEqual([
@@ -397,6 +400,38 @@ describe("watch コマンドの応答", () => {
       ]);
       expect(context.routes.listByGuild("g1")).toEqual([]);
       expect(metrics.snapshot().counters).toEqual({ "command.watch.add": 3 });
+    });
+  });
+
+  test("add は、投稿先がスレッドなら、親チャンネルへの送信ではなくスレッドでの送信の権限を確認する", async () => {
+    await withHandler(async ({ context, execute }) => {
+      addReceiver(context);
+      const addToThread = (permissions: PermissionsString[]) =>
+        execute({
+          subcommand: "add",
+          strings: { account: "example" },
+          channel: channelWith(permissions, true),
+          botMember: {},
+        });
+
+      for (const permissions of [
+        ["ViewChannel", "SendMessages"],
+        ["SendMessagesInThreads"],
+      ] satisfies PermissionsString[][]) {
+        expect(await addToThread(permissions)).toEqual([
+          ["deferReply"],
+          ["deleteReply"],
+          [
+            "followUp",
+            ephemeralError("<#c1> に Bot の閲覧権限とスレッドでの送信権限がありません。"),
+          ],
+        ]);
+      }
+      expect(context.routes.listByGuild("g1")).toEqual([]);
+
+      const added = await addToThread(["ViewChannel", "SendMessagesInThreads"]);
+      expect(added.map(([method]) => method)).toEqual(["deferReply", "editReply"]);
+      expect(context.routes.listByGuild("g1")).toMatchObject([{ channelId: "c1" }]);
     });
   });
 
