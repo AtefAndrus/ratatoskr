@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.10.3] - 2026-12-29
+
+
+### Fixed
+
+- スレッドを投稿先にするとき、スレッドでの送信権限を確認する (#164)
+- 最後の投稿先の削除と監視の停止を同時に確定する (#165)
+- キューへの書き込みに失敗した後の再起動で投稿が抜けないようにする (#166)
+
+
+### Testing
+
+- 変異テストの道具を足し、停止と購読の取り直しのテストを補う (#161)
+- 手元のテストでアプリのログを出さない (#167)
+
+
 ## [0.10.2] - 2026-12-28
 
 
@@ -471,6 +487,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.10.3]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/AtefAndrus/ratatoskr/compare/v0.9.2...v0.10.0
