@@ -1084,6 +1084,13 @@ describe("動いている間に途切れた取得の補完", () => {
           ),
           fetchedAt: time(at),
         });
+        const queuedAt = () =>
+          (
+            context.db
+              .query("SELECT post_created_at AS at FROM delivery_queue ORDER BY post_created_at")
+              .all() as Array<{ at: string }>
+          ).map(({ at }) => at);
+        let afterFailure: unknown;
         /** `results` の通常取得を順に返し、それが尽きて、補完も残っていなければ止まる。 */
         const run = async (results: InternalTimelineFetchResult[]): Promise<void> => {
           const controller = new AbortController();
@@ -1104,6 +1111,10 @@ describe("動いている間に途切れた取得の補完", () => {
                      BEGIN ${enqueueFailures[stage]}; END`,
                   );
                   if (results.length === 0) controller.abort();
+                }
+                if (result.fetchedAt === time("03:00")) {
+                  const coveredUntil = context.backlog.get(targetId)?.coveredUntil;
+                  afterFailure = { queued: queuedAt(), coveredUntil };
                 }
                 return result;
               },
@@ -1133,11 +1144,8 @@ describe("動いている間に途切れた取得の補完", () => {
         expect(context.observations.listRecent(10).map(({ fetchedAt }) => fetchedAt)).toContain(
           time("02:00"),
         );
-        expect(
-          context.db
-            .query("SELECT post_created_at AS at FROM delivery_queue ORDER BY post_created_at")
-            .all(),
-        ).toEqual(["00:50", "01:30", "01:50", "02:50"].map((at) => ({ at: time(at) })));
+        expect(afterFailure).toEqual({ queued: [time("00:50")], coveredUntil: time("01:00") });
+        expect(queuedAt()).toEqual(["00:50", "01:30", "01:50", "02:50"].map(time));
       } finally {
         context.db.close();
       }

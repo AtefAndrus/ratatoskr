@@ -138,7 +138,10 @@ test("スキーマ 9 からの移行で、対象ごとの最後の正常な通�
 
     expect(
       db
-        .query("SELECT target_id AS targetId, covered_until AS coveredUntil FROM backlog_progress")
+        .query(
+          `SELECT target_id AS targetId, covered_until AS coveredUntil
+           FROM backlog_progress ORDER BY target_id`,
+        )
         .all(),
     ).toEqual([
       { targetId: observed, coveredUntil: at("02T00") },
