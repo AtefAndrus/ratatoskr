@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import type { ReceiverRecord } from "../src/db/repositories/receivers";
 import { WatchService, WatchServiceError } from "../src/services/watchService";
-import { addReceiver, createTestContext } from "./helpers/database";
+import { addReceiver, addTarget, createTestContext } from "./helpers/database";
 
 function createSupervisor(failingLabels: readonly string[] = []) {
   const calls: string[] = [];
@@ -123,6 +123,64 @@ describe("WatchService", () => {
 
       const revived = await service.add({ handle: "example", guildId: "g1", channelId: "c1" });
       expect(revived.target.enabled).toBe(true);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("最後の投稿先を外す途中で監視を止められなければ投稿先も残し、同じ操作でやり直せる", async () => {
+    const context = createTestContext();
+    try {
+      addReceiver(context, "a");
+      const service = new WatchService(
+        context.receivers,
+        context.targets,
+        context.routes,
+        createSupervisor(),
+        context.guildSettings,
+      );
+      const { target } = await service.add({ handle: "example", guildId: "g", channelId: "c" });
+      context.backlog.ensure(target.id);
+      context.db.run(
+        `CREATE TEMP TRIGGER fail_disable BEFORE UPDATE OF enabled ON main.watch_targets
+         BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`,
+      );
+      const remove = () => service.remove({ handle: "example", channelId: "c" });
+
+      expect(remove).toThrow("disk I/O error");
+      expect(context.routes.exists(target.id, "c")).toBe(true);
+      expect(context.backlog.get(target.id)).not.toBeNull();
+
+      context.db.run("DROP TRIGGER fail_disable");
+      expect(remove()).toMatchObject({ removed: true, targetDisabled: true });
+      expect(context.targets.listEnabled()).toEqual([]);
+    } finally {
+      context.db.close();
+    }
+  });
+
+  test("投稿先が無いのに監視だけが残った対象は、同じ削除をもう一度実行すると止まる", () => {
+    const context = createTestContext();
+    try {
+      const service = new WatchService(
+        context.receivers,
+        context.targets,
+        context.routes,
+        createSupervisor(),
+        context.guildSettings,
+      );
+      const stuck = addTarget(context, { handle: "stuck" });
+      const watched = addTarget(context, { handle: "watched" });
+      context.routes.add({ targetId: watched, guildId: "other", channelId: "c2" });
+
+      for (const handle of ["stuck", "watched"]) {
+        expect(service.remove({ handle, channelId: "c" })).toEqual({
+          removed: false,
+          targetDisabled: false,
+        });
+      }
+      expect(context.targets.getById(stuck)?.enabled).toBe(false);
+      expect(context.targets.getById(watched)?.enabled).toBe(true);
     } finally {
       context.db.close();
     }
