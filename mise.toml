@@ -9,4 +9,19 @@ env_file = ".env"
 
 [tasks.setup]
 description = "Install dependencies and initialize environment file"
-run = ["bun install", "if [ ! -f .env ]; then cp .env.example .env; fi"]
+# linked worktree では prepare の lefthook install を実行しない。git の hook は全 worktree で共有なので、
+# 実行すると hook の中の lefthook のパスがこの worktree を指し、worktree を消した後も残る。
+# .ops は git の対象外で main の worktree にしか無いので、release と production-investigation の
+# skill が読めるように同じ先へのリンクを作る。
+run = """
+root="$(git rev-parse --show-toplevel)" || exit 1
+common="$(git rev-parse --path-format=absolute --git-common-dir)" || exit 1
+main="$(dirname "$common")"
+if [ "$main" = "$root" ]; then bun install || exit 1; else bun install --ignore-scripts || exit 1; fi
+if [ ! -f .env ]; then cp .env.example .env || exit 1; fi
+if [ "$main" != "$root" ] && [ -L "$main/.ops" ] && [ ! -e .ops ] && [ ! -L .ops ]; then
+  target="$(readlink "$main/.ops")"
+  case "$target" in /*) ;; *) target="$main/$target" ;; esac
+  ln -s "$target" .ops || exit 1
+fi
+"""
