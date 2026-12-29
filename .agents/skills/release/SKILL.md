@@ -10,7 +10,8 @@ GitHub Release の公開を契機に `.github/workflows/publish-image.yml` が G
 流れの詳細は [docs/deployment.md](../../../docs/deployment.md) の「4. Release からのデプロイ」にある。
 
 デプロイ先に固有の手順は、リポジトリの直下の `.ops/README.md` にある (運用者が置く。git の対象外)。
-始める前に読み、読めたら Step 2 と Step 4 でその手順に従う。
+linked worktree では、先に `mise run setup` を実行する。依存を入れ、main の worktree にだけある `.ops` のリンクを作る。
+リリースを始める前に `.ops/README.md` を読み、読めたら Step 2 と Step 4 でその手順に従う。
 読めなければ、この文書の一般の手順に従い、最後の報告に「デプロイ先の手順を読めなかった」と書く。
 このリポジトリは公開なので、リリースノートにデプロイ先の環境の名前と構成を書かない (AGENTS.md の Release の項)。
 

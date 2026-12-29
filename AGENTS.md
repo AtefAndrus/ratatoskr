@@ -6,7 +6,7 @@
 ## Commands
 
 ```bash
-mise run setup       # bun install と .env の作成
+mise run setup       # 依存の導入と .env の作成 (linked worktree では .ops のリンクも作る)
 bun dev              # 開発起動 (.env / .env.local を読む)
 bun run cli          # 受信用 X アカウント管理 CLI の使い方を表示
 bun run cli admin /admin/metrics   # 管理 API を署名付きで叩く (ADMIN_API_SECRET と ADMIN_BASE_URL を読む)

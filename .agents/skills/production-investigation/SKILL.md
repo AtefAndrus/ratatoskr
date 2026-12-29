@@ -34,6 +34,7 @@ CLI と同じ読み込みで origin (スキーム、host、ポート) だけを�
 bun -e 'import { loadEnvFile } from "./src/config"; loadEnvFile(); console.log(new URL(process.env.ADMIN_BASE_URL || "http://localhost:3000").origin)'
 ```
 
+linked worktree では、先に `mise run setup` を実行する。依存を入れ、main の worktree にだけある `.ops` のリンクを作る。
 最初の要求の前に、リポジトリの直下の `.ops/README.md` (デプロイ先に固有の手順。運用者が置き、git の対象外) を読む。
 読めたら、そこが名指すデプロイ先の宛先と origin が一致することを確認し、一致しなければ叩かずにユーザーに知らせる。
 読めなければ、報告に「デプロイ先の手順を読めなかった」と書き、origin がデプロイ先かをユーザーに確認してから叩く。
