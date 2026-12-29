@@ -12,6 +12,11 @@ export interface BacklogProgress {
   targetId: number;
   targetHandle: string;
   notBefore: string;
+  /**
+   * この時刻までの投稿は、送信キューに入ったか、途中の補完が残している。通常取得にまだ成功していなければ null。
+   * 観測の表の最後の正常取得で代えないのは、観測だけが保存され、投稿がキューに入っていないことがあるため。
+   */
+  coveredUntil: string | null;
   nextCursor: string | null;
   state: BacklogState;
   knownPostIds: string[];
@@ -27,6 +32,7 @@ interface RawBacklogProgress {
   targetId: number;
   targetHandle: string;
   notBefore: string;
+  coveredUntil: string | null;
   nextCursor: string | null;
   state: BacklogState;
   knownPostIdsJson: string;
@@ -40,7 +46,8 @@ interface RawBacklogProgress {
 
 const SELECT_PROGRESS = `
   SELECT progress.target_id AS targetId, targets.handle AS targetHandle,
-         progress.not_before AS notBefore, progress.next_cursor AS nextCursor,
+         progress.not_before AS notBefore, progress.covered_until AS coveredUntil,
+         progress.next_cursor AS nextCursor,
          progress.state, progress.known_post_ids_json AS knownPostIdsJson,
          progress.seen_cursors_json AS seenCursorsJson,
          progress.pages_fetched AS pagesFetched, progress.last_stop_reason AS lastStopReason,
@@ -88,7 +95,7 @@ function classifyBacklogPage(progress: BacklogProgress, page: BacklogPage): stri
 
 /** プロセス内で、どこまで取得したかを対象ごとに持つ。 */
 type Coverage =
-  /** 起動の後、まだ通常取得に成功していない。`until` は、起動の前の最後の正常な通常取得の時刻。 */
+  /** 起動の後、まだ通常取得に成功していない。`until` は、起動の前に保存した `coveredUntil`。 */
   | { phase: "awaiting_latest"; until: string | null }
   /**
    * `until` までの投稿は、取得したか、途中の補完が残している。
@@ -118,14 +125,17 @@ export class BacklogRepository {
     const now = new Date().toISOString();
     const progress = this.ensure(targetId, now);
     if (progress === null) return;
-    const covered = this.findBaseline(targetId, progress.notBefore, now, false);
-    this.coverage.set(targetId, { phase: "awaiting_latest", until: covered?.fetchedAt ?? null });
+    this.coverage.set(targetId, { phase: "awaiting_latest", until: progress.coveredUntil });
   }
 
-  /** 起動の後の最初の通常取得か、前に取得した所まで届かない通常取得なら、そのページから補完を始める。 */
-  recordLatest(targetId: number, page: LatestPage, now: string): void {
+  /**
+   * 起動の後の最初の通常取得か、前に取得した所まで届かない通常取得なら、そのページから補完を始める。
+   * 投稿をキューに入れるのと同じトランザクションの中で呼び、返した関数を、確定した後に呼ぶ。
+   * プロセス内の記録を先に進めると、確定に失敗したときに、キューに無い投稿まで取得済みとみなす。
+   */
+  recordLatest(targetId: number, page: LatestPage, now: string): (() => void) | null {
     const coverage = this.coverage.get(targetId);
-    if (coverage === undefined) return;
+    if (coverage === undefined) return null;
     // 本人の投稿が無いページでは、届いていないとみなす。補完し直しても、送信済みの投稿は重複排除で送られない。
     const joined =
       coverage.until !== null &&
@@ -136,70 +146,72 @@ export class BacklogRepository {
       this.startFromLatest(targetId, page.bottomCursor, now, restart);
       // 補完し直す位置が分からないだけなので、済みにせず、次の通常取得で決め直す。
       const undecided = restart && page.bottomCursor === null;
-      if (undecided && typeof this.get(targetId)?.nextCursor === "string") return;
+      if (undecided && typeof this.get(targetId)?.nextCursor === "string") return null;
     } else if (!joined) {
       // 本人の投稿が無いページと、補完を始める位置が分からないページでは `until` を進めず、次の通常取得で決め直す。
       // 投稿が無い監視対象で補完を始めると、通常取得のたびに繰り返す。
-      if (page.bottomCursor === null || page.reachesBackToMs === null) return;
+      if (page.bottomCursor === null || page.reachesBackToMs === null) return null;
       this.moveBoundary(targetId, coverage.until, coverage.ownRegularPostIds, now);
       this.startFromLatest(targetId, page.bottomCursor, now, true);
     } else if (page.fetchedAt < coverage.until) {
-      return;
+      return null;
     }
-    this.coverage.set(targetId, {
-      phase: "running",
-      until: page.fetchedAt,
-      ownRegularPostIds: page.ownRegularPostIds,
-    });
+    // updated_at は、補完が最後に動いた時刻として読めるように、通常取得のたびには進めない。
+    this.db
+      .query(
+        `UPDATE backlog_progress SET covered_until = $until
+         WHERE target_id = $targetId AND (covered_until IS NULL OR covered_until < $until)`,
+      )
+      .run({ targetId, until: page.fetchedAt });
+    return () => {
+      this.coverage.set(targetId, {
+        phase: "running",
+        until: page.fetchedAt,
+        ownRegularPostIds: page.ownRegularPostIds,
+      });
+    };
   }
 
   /**
-   * 補完の既知境界にする正常取得を、初回は最も古いもの、2 回目以降はカーソルなしの最も新しいものから選ぶ。
+   * 補完の進捗がまだ無い対象の境界にする、最も古い正常取得。
    * 受信アカウントごとに (receiver_id, target_id, fetched_at) の索引を順にたどり、最初に条件を満たした行で止める。
    * target_id と fetched_at だけで全受信アカウントをまとめて引かないのは、使える索引が fetched_at だけになり、
    * 期間内の全対象の観測行を 1 行ずつ表から読んで並べ替えるためで、大きな DB では対象ごとに長くイベントループが止まった。
    */
-  private findBaseline(
-    targetId: number,
-    routeCreatedAt: string,
-    now: string,
-    earliest: boolean,
-  ): { id: number; fetchedAt: string } | null {
-    const order = earliest ? "ASC" : "DESC";
-    const query = this.db.query(
-      `SELECT id, fetched_at AS fetchedAt
-       FROM internal_graphql_observations
-       WHERE receiver_id = $receiverId AND target_id = $targetId
-         AND fetched_at >= $routeCreatedAt AND fetched_at < $now
-         AND response_status = 200
-         AND ($earliest = 1 OR json_type(variables_json, '$.cursor') IS NULL)
-         AND error IS NULL AND parse_error IS NULL
-       ORDER BY fetched_at ${order}, id ${order}
-       LIMIT 1`,
-    );
-    const receiverIds = (
-      this.db.query("SELECT id FROM receivers ORDER BY id").all() as Array<{ id: number }>
-    ).map((row) => row.id);
-    let best: { id: number; fetchedAt: string } | null = null;
-    for (const receiverId of receiverIds) {
-      const candidate = query.get({
-        receiverId,
-        targetId,
-        routeCreatedAt,
-        now,
-        earliest: earliest ? 1 : 0,
-      }) as { id: number; fetchedAt: string } | null;
-      if (candidate === null) continue;
-      const isBetter =
-        best === null ||
-        (earliest
-          ? candidate.fetchedAt < best.fetchedAt ||
-            (candidate.fetchedAt === best.fetchedAt && candidate.id < best.id)
-          : candidate.fetchedAt > best.fetchedAt ||
-            (candidate.fetchedAt === best.fetchedAt && candidate.id > best.id));
-      if (isBetter) best = candidate;
-    }
-    return best;
+  private findEarliestFetch(targetId: number, routeCreatedAt: string, now: string): string | null {
+    const row = this.db
+      .query(
+        `SELECT min((
+           SELECT fetched_at
+           FROM internal_graphql_observations
+           WHERE receiver_id = receivers.id AND target_id = $targetId
+             AND fetched_at >= $routeCreatedAt AND fetched_at < $now
+             AND response_status = 200 AND error IS NULL AND parse_error IS NULL
+           ORDER BY fetched_at
+           LIMIT 1
+         )) AS fetchedAt
+         FROM receivers`,
+      )
+      .get({ targetId, routeCreatedAt, now }) as { fetchedAt: string | null };
+    return row.fetchedAt;
+  }
+
+  /** その時刻の正常取得で見えた、監視対象本人の投稿。保持期間の整理などで観測が消えていれば空になる。 */
+  private postIdsSeenAt(targetId: number, fetchedAt: string): string[] {
+    return (
+      this.db
+        .query(
+          `SELECT DISTINCT posts.post_id AS postId
+           FROM internal_graphql_observations AS observations
+           JOIN internal_graphql_observation_posts AS posts ON posts.observation_id = observations.id
+           WHERE observations.fetched_at = $fetchedAt AND observations.target_id = $targetId
+             AND observations.response_status = 200
+             AND observations.error IS NULL AND observations.parse_error IS NULL
+             AND posts.is_target_author = 1
+           ORDER BY posts.id`,
+        )
+        .all({ targetId, fetchedAt }) as Array<{ postId: string }>
+    ).map((row) => row.postId);
   }
 
   ensure(targetId: number, now = new Date().toISOString()): BacklogProgress | null {
@@ -209,20 +221,17 @@ export class BacklogRepository {
     if (route.createdAt === null) return null;
     const existing = this.get(targetId);
     if (existing?.state === "pending") return existing;
-    const baseline = this.findBaseline(targetId, route.createdAt, now, existing === null);
-    const knownPostIds =
-      baseline === null
-        ? []
-        : (
-            this.db
-              .query(
-                `SELECT post_id AS postId
-                 FROM internal_graphql_observation_posts
-                 WHERE observation_id = $observationId AND is_target_author = 1
-                 ORDER BY id`,
-              )
-              .all({ observationId: baseline.id }) as Array<{ postId: string }>
-          ).map((row) => row.postId);
+    const covered =
+      existing === null
+        ? this.findEarliestFetch(targetId, route.createdAt, now)
+        : existing.coveredUntil;
+    // 古い投稿先だけを外すと、残りの投稿先の登録が、取得した所より後になることがある。
+    const notBefore = covered !== null && covered > route.createdAt ? covered : route.createdAt;
+    const knownPostIds = this.postIdsSeenAt(targetId, notBefore);
+    if (existing !== null) {
+      this.moveBoundary(targetId, notBefore, knownPostIds, now);
+      return this.get(targetId);
+    }
     this.db
       .query(
         `INSERT INTO backlog_progress (
@@ -230,15 +239,7 @@ export class BacklogRepository {
          ) VALUES ($targetId, $notBefore, $knownPostIdsJson, $now, $now)
          ON CONFLICT (target_id) DO NOTHING`,
       )
-      .run({
-        targetId,
-        notBefore: baseline?.fetchedAt ?? route.createdAt,
-        knownPostIdsJson: JSON.stringify(knownPostIds),
-        now,
-      });
-    if (existing !== null) {
-      this.moveBoundary(targetId, baseline?.fetchedAt ?? route.createdAt, knownPostIds, now);
-    }
+      .run({ targetId, notBefore, knownPostIdsJson: JSON.stringify(knownPostIds), now });
     return this.get(targetId);
   }
 
@@ -367,6 +368,7 @@ function toProgress(row: RawBacklogProgress): BacklogProgress {
     targetId: row.targetId,
     targetHandle: row.targetHandle,
     notBefore: row.notBefore,
+    coveredUntil: row.coveredUntil,
     nextCursor: row.nextCursor,
     state: row.state,
     knownPostIds: parseStringArray(row.knownPostIdsJson),

@@ -14,8 +14,10 @@
 (*               トランザクションの recordLatest か savePage               *)
 (*   Fail        X がエラーを返す。補完なら BacklogRepository.stop         *)
 (*   ExpireLease lease_until を過ぎる                                      *)
+(*   FailSaving  応答の後、キューへの投入が確定しない。観測だけが保存され、*)
+(*               enqueueBatch のトランザクションは取り消される。この直後の *)
+(*               Crash が、観測を保存した後、キューへ入れる前の停止を表す  *)
 (*   Crash       プロセスの停止。応答を待つ要求は捨てられる                *)
-(*   CrashSaving 観測を保存した後、キューへ入れる前の停止                  *)
 (*   Restart     プロセスの起動                                            *)
 (*                                                                         *)
 (* 含めないもの: 固定投稿、会話のモジュール、判別できないエントリ、        *)
@@ -29,13 +31,14 @@ CONSTANTS
   MaxPosts,
   PageSize,      \* 既知の投稿との重なりは 3 件で判定する。3 では境界より古いだけのページと区別できない
   MaxCrashes,
-  CRASH_SAVING,  \* CrashSaving を起こす
   DUMP,
   MUT_STARTUP_ONLY,    \* 動いている間の途切れを調べず、起動の後だけ補完を始める
   MUT_KEEP_CURSOR,     \* 補完の途中で取得が途切れても、前のカーソルからだけ続ける
-  MUT_MOVE_BOUNDARY,   \* 最新のページから補完し直すとき、境界を最後の正常取得へ進める
+  MUT_MOVE_BOUNDARY,   \* 最新のページから補完し直すとき、境界を取得済みの時刻へ進める
   MUT_SAVE_ANY_CURSOR, \* 今のカーソルと違うページの結果でも、補完の進捗を進める
-  MUT_BASELINE_NOW,    \* 補完の境界に、最後の正常取得ではなく起動の時刻を使う
+  MUT_BASELINE_NOW,    \* 補完の境界に、取得済みの時刻ではなく起動の時刻を使う
+  MUT_SAVE_UNQUEUED,   \* キューへの投入が確定しなくても、DB の取得済みの時刻を進める
+  MUT_COVER_UNQUEUED,  \* キューへの投入が確定しなくても、プロセス内の取得済みの時刻を進める
   MUT_NO_BACKFILL      \* 補完しない
 
 Receivers == 1..NumReceivers
@@ -51,7 +54,7 @@ VARIABLES
   crashes,
   startup,    \* 起動時の初期化: "none" | "awaiting" | "done" (プロセス内)
   covered,    \* ここまでの投稿は、キューに入ったか、途中の補完が残している (プロセス内)
-  lastOk,     \* 最後の正常な通常取得の時刻 (観測の表)
+  saved,      \* covered_until。covered と同じ意味の時刻 (DB)
   state,      \* backlog_progress.state。行が無ければ "none"
   cursor,     \* next_cursor。c なら、次のページは c より古い投稿
   notBefore,  \* not_before
@@ -59,7 +62,7 @@ VARIABLES
   backfill,   \* backfillNext にこの対象がある受信アカウント (プロセス内)
   request     \* 応答を待つ要求: <<種類, 時刻, カーソル, not_before>>
 
-vars == <<posted, queued, up, crashes, startup, covered, lastOk, state, cursor,
+vars == <<posted, queued, up, crashes, startup, covered, saved, state, cursor,
           notBefore, lease, backfill, request>>
 
 Log(name, arg) == ~DUMP \/ PrintT("EDGE " \o ToString(<<vars, name, arg, vars'>>))
@@ -76,7 +79,7 @@ Known(t) == {n \in Page(t + 1) : t > 0}
 TypeOK ==
   /\ posted \in 0..MaxPosts /\ queued \subseteq 1..posted
   /\ up \in BOOLEAN /\ crashes \in 0..MaxCrashes
-  /\ startup \in {"none", "awaiting", "done"} /\ covered \in 0..posted /\ lastOk \in 0..posted
+  /\ startup \in {"none", "awaiting", "done"} /\ covered \in 0..posted /\ saved \in 0..posted
   /\ state \in {"none", "pending", "complete"}
   /\ cursor \in 1..NoCursor /\ notBefore \in 0..posted
   /\ lease \in 0..NumReceivers
@@ -85,7 +88,7 @@ TypeOK ==
 
 Init ==
   /\ posted = 0 /\ queued = {} /\ up = TRUE /\ crashes = 0
-  /\ startup = "none" /\ covered = 0 /\ lastOk = 0
+  /\ startup = "none" /\ covered = 0 /\ saved = 0
   /\ state = "none" /\ cursor = NoCursor /\ notBefore = 0 /\ lease = 0
   /\ backfill = [r \in Receivers |-> FALSE]
   /\ request = [r \in Receivers |-> Idle]
@@ -93,7 +96,7 @@ Init ==
 Post ==
   /\ posted < MaxPosts
   /\ posted' = posted + 1
-  /\ UNCHANGED <<queued, up, crashes, startup, covered, lastOk, state, cursor, notBefore, lease, backfill, request>>
+  /\ UNCHANGED <<queued, up, crashes, startup, covered, saved, state, cursor, notBefore, lease, backfill, request>>
   /\ Log("Post", 0)
 
 \* 取得した receiver r は、リースを取れたときだけ補完のページを要求する。
@@ -105,15 +108,15 @@ PollOlder(r) ==
   /\ request' = [request EXCEPT ![r] = <<"older", posted, cursor, notBefore>>]
   /\ UNCHANGED <<startup, covered, state, notBefore>>
 
-\* 完了した補完は、最後の正常取得を境界にして始め直す。途中の補完は、境界を変えない。
+\* 完了した補完は、取得済みの時刻を境界にして始め直す。途中の補完は、境界を変えない。
 PollLatest(r) ==
   /\ ~CanBackfill(r)
   /\ request' = [request EXCEPT ![r] = <<"latest", posted, 0, 0>>]
   /\ IF startup = "none"
-     THEN /\ startup' = "awaiting" /\ covered' = lastOk
+     THEN /\ startup' = "awaiting" /\ covered' = saved
           /\ state' = IF state = "none" THEN "pending" ELSE state
           /\ notBefore' = IF state = "complete"
-                          THEN IF MUT_BASELINE_NOW THEN posted ELSE lastOk
+                          THEN IF MUT_BASELINE_NOW THEN posted ELSE saved
                           ELSE notBefore
      ELSE UNCHANGED <<startup, covered, state, notBefore>>
   /\ UNCHANGED lease
@@ -122,7 +125,7 @@ Poll(r) ==
   /\ up /\ request[r] = Idle
   /\ backfill' = [backfill EXCEPT ![r] = FALSE]
   /\ PollOlder(r) \/ PollLatest(r)
-  /\ UNCHANGED <<posted, queued, up, crashes, lastOk, cursor>>
+  /\ UNCHANGED <<posted, queued, up, crashes, saved, cursor>>
   /\ Log("Poll", r)
 
 Finish(r) == request' = [request EXCEPT ![r] = Idle]
@@ -140,7 +143,7 @@ SucceedLatest(r) ==
   IN
   /\ request[r][1] = "latest"
   /\ queued' = queued \cup page
-  /\ lastOk' = IF at > lastOk THEN at ELSE lastOk
+  /\ saved' = IF at > saved THEN at ELSE saved
   /\ startup' = "done"
   /\ covered' = IF at > covered THEN at ELSE covered
   /\ IF begin \/ again
@@ -162,7 +165,7 @@ SucceedOlder(r) ==
           /\ cursor' = IF ended THEN NoCursor ELSE Bottom(from)
           /\ lease' = 0
      ELSE UNCHANGED <<state, cursor, lease>>
-  /\ UNCHANGED <<startup, covered, lastOk, notBefore, backfill>>
+  /\ UNCHANGED <<startup, covered, saved, notBefore, backfill>>
 
 Succeed(r) ==
   /\ SucceedLatest(r) \/ SucceedOlder(r)
@@ -175,12 +178,23 @@ Fail(r) ==
   /\ IF request[r][1] = "older"
      THEN lease' = (IF lease = r THEN 0 ELSE lease) /\ UNCHANGED backfill
      ELSE backfill' = [backfill EXCEPT ![r] = state = "pending" /\ cursor # NoCursor] /\ UNCHANGED lease
-  /\ UNCHANGED <<posted, queued, up, crashes, startup, covered, lastOk, state, cursor, notBefore>>
+  /\ UNCHANGED <<posted, queued, up, crashes, startup, covered, saved, state, cursor, notBefore>>
   /\ Log("Fail", r)
+
+FailSaving(r) ==
+  LET at == request[r][2]
+  IN
+  /\ request[r] # Idle /\ Finish(r)
+  /\ saved' = IF MUT_SAVE_UNQUEUED /\ request[r][1] = "latest" /\ at > saved THEN at ELSE saved
+  /\ IF MUT_COVER_UNQUEUED /\ request[r][1] = "latest"
+     THEN startup' = "done" /\ covered' = IF at > covered THEN at ELSE covered
+     ELSE UNCHANGED <<startup, covered>>
+  /\ UNCHANGED <<posted, queued, up, crashes, state, cursor, notBefore, lease, backfill>>
+  /\ Log("FailSaving", r)
 
 ExpireLease ==
   /\ lease # 0 /\ lease' = 0
-  /\ UNCHANGED <<posted, queued, up, crashes, startup, covered, lastOk, state, cursor, notBefore, backfill, request>>
+  /\ UNCHANGED <<posted, queued, up, crashes, startup, covered, saved, state, cursor, notBefore, backfill, request>>
   /\ Log("ExpireLease", 0)
 
 Stop ==
@@ -189,21 +203,16 @@ Stop ==
   /\ backfill' = [r \in Receivers |-> FALSE] /\ request' = [r \in Receivers |-> Idle]
   /\ UNCHANGED <<posted, queued, state, cursor, notBefore, lease>>
 
-Crash == Stop /\ UNCHANGED lastOk /\ Log("Crash", 0)
-
-CrashSaving(r) ==
-  /\ CRASH_SAVING /\ request[r][1] = "latest" /\ request[r][2] > lastOk
-  /\ Stop /\ lastOk' = request[r][2]
-  /\ Log("CrashSaving", r)
+Crash == Stop /\ UNCHANGED saved /\ Log("Crash", 0)
 
 Restart ==
   /\ ~up /\ up' = TRUE
-  /\ UNCHANGED <<posted, queued, crashes, startup, covered, lastOk, state, cursor, notBefore, lease, backfill, request>>
+  /\ UNCHANGED <<posted, queued, crashes, startup, covered, saved, state, cursor, notBefore, lease, backfill, request>>
   /\ Log("Restart", 0)
 
 Next ==
   \/ Post \/ ExpireLease \/ Crash \/ Restart
-  \/ \E r \in Receivers : Poll(r) \/ Succeed(r) \/ Fail(r) \/ CrashSaving(r)
+  \/ \E r \in Receivers : Poll(r) \/ Succeed(r) \/ Fail(r) \/ FailSaving(r)
 
 \* 通常取得も補完の取得も、繰り返せばいつか成功し、周回は続き、止まったプロセスは起動し直される。
 Fairness ==
@@ -215,13 +224,13 @@ Fairness ==
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 -----------------------------------------------------------------------------
-\* 補完が終わっていれば、最後の正常取得までの投稿はすべてキューに入っている。
-NoGap == (startup = "done" /\ state = "complete") => 1..lastOk \subseteq queued
+\* 補完が終わっていれば、取得済みの時刻までの投稿はすべてキューに入っている。
+NoGap == (startup = "done" /\ state = "complete") => 1..saved \subseteq queued
 
 \* 途中の補完が残していない投稿は、すべてキューに入っている。
 NoGapBeyondCursor ==
   (startup = "done" /\ state = "pending" /\ cursor # NoCursor) =>
-    \A n \in 1..lastOk : n \in queued \/ n < cursor
+    \A n \in 1..saved : n \in queued \/ n < cursor
 
 \* 投稿は、いつかすべてキューに入る。
 EventuallyQueued == \A n \in Posts : (posted >= n) ~> (n \in queued)

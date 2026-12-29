@@ -54,7 +54,8 @@ Backlog  MUT_MOVE_BOUNDARY=TRUE     NoGap safety
 Backlog  MUT_SAVE_ANY_CURSOR=TRUE,NumReceivers=2,MaxCrashes=1 NoGap safety
 Backlog  MUT_BASELINE_NOW=TRUE      NoGap safety
 Backlog  MUT_NO_BACKFILL=TRUE       EventuallyQueued progress
-Backlog  CRASH_SAVING=TRUE          NoGap safety
+Backlog  MUT_SAVE_UNQUEUED=TRUE     NoGap safety
+Backlog  MUT_COVER_UNQUEUED=TRUE    NoGap safety
 "
 
 edit() { sed "$1" "$2" >"$2.new" && mv "$2.new" "$2"; }

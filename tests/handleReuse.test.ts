@@ -3,7 +3,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 
 import type { ReceiverRecord } from "../src/db/repositories/receivers";
 import type { NewTarget } from "../src/db/repositories/targets";
-import { applyMigrations, SCHEMA_VERSION } from "../src/db/schema";
+import { applyMigrations } from "../src/db/schema";
 import { InternalPollCollector } from "../src/pipeline/internalPollCollector";
 import { DeliveryService } from "../src/services/deliveryService";
 import { ReceiverSupervisor } from "../src/services/receiverSupervisor";
@@ -35,10 +35,10 @@ describe("ユーザー名の一意の制約を外す移行", () => {
       const before = dump(db);
       expect(Object.values(before.rows).every((rows) => rows.length > 0)).toBe(true);
 
-      applyMigrations(db);
+      applyMigrations(db, 9);
 
       expect(dump(db)).toEqual(before);
-      expect(version(db)).toBe(SCHEMA_VERSION);
+      expect(version(db)).toBe(9);
       expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
       expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
       expect(() =>
@@ -415,7 +415,9 @@ function databaseBeforeMigration(): Database {
     mediaFilter: "photo",
   }).route.id;
   context.guildSettings.setLinkDomain("g", "fixupx.com");
-  context.backlog.ensure(targetId);
+  db.query("INSERT INTO backlog_progress (target_id, not_before) VALUES ($targetId, 't')").run({
+    targetId,
+  });
   enqueueDelivery(context, {
     targetId,
     routeId,

@@ -245,10 +245,10 @@ export class InternalPollCollector {
     );
     // 投入の準備中に /watch add が確認した新しい名前を、取得したときの名前で戻さない。
     this.refreshNames(target, result.posts);
-    const saveBacklogProgress = (): void => this.saveBacklogProgress(target, mode, result);
+    const saveBacklogProgress = () => this.saveBacklogProgress(target, mode, result);
     let deliveryResult = { queued: 0, skipped: 0, filtered: 0, suppressed: 0 };
     if (this.deps.delivery === null) {
-      saveBacklogProgress();
+      saveBacklogProgress()?.();
     } else {
       deliveryResult = await deliverNewInternalPosts({
         delivery: this.deps.delivery,
@@ -276,20 +276,21 @@ export class InternalPollCollector {
     };
   }
 
+  /** 返した関数は、保存を確定した後に呼ぶ。確定の後にすることが無ければ null。 */
   private saveBacklogProgress(
     target: TargetRecord,
     mode: PollMode,
     result: InternalTimelineFetchResult,
-  ): void {
+  ): (() => void) | null {
     const failure = result.error ?? result.parseError;
     if (mode.kind === "latest") {
-      if (failure !== null) return;
+      if (failure !== null) return null;
       const own = new Set(
         result.posts
           .filter((post) => post.authorUserId === target.userId)
           .map((post) => post.postId),
       );
-      this.deps.backlog.recordLatest(
+      return this.deps.backlog.recordLatest(
         target.id,
         {
           fetchedAt: result.fetchedAt,
@@ -299,11 +300,10 @@ export class InternalPollCollector {
         },
         result.completedAt,
       );
-      return;
     }
     if (failure !== null) {
       this.deps.backlog.stop(target.id, this.deps.receiverId, failure, result.completedAt);
-      return;
+      return null;
     }
     this.deps.backlog.savePage({
       targetId: target.id,
@@ -315,6 +315,7 @@ export class InternalPollCollector {
       hasUnknownEntries: result.hasUnknownEntries,
       now: result.completedAt,
     });
+    return null;
   }
 
   /**
@@ -383,7 +384,7 @@ export async function deliverNewInternalPosts(input: {
   posts: readonly StoredTargetPost[];
   attemptedAt: string;
   notBefore?: string;
-  afterEnqueue?: () => void;
+  afterEnqueue?: () => (() => void) | null;
 }): Promise<InternalDeliveryResult> {
   const result: InternalDeliveryResult = {
     queued: 0,

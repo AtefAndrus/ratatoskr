@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
-import { BACKLOG_PAGE_LIMIT } from "../src/db/repositories/backlog";
+import { BACKLOG_PAGE_LIMIT, BacklogRepository } from "../src/db/repositories/backlog";
 import { applyMigrations } from "../src/db/schema";
 import { applyRetentionInChunks } from "../src/maintenance/retention";
 import {
@@ -290,6 +290,7 @@ describe("取得が途切れた間の投稿の補完", () => {
         "2026-09-03T13:00:00.000Z",
         "older-cursor",
       );
+      context.db.run("UPDATE backlog_progress SET covered_until = '2026-09-03T12:00:00.000Z'");
       const newRoute = context.routes.add({
         targetId,
         guildId: "g",
@@ -389,7 +390,7 @@ describe("取得が途切れた間の投稿の補完", () => {
         hasUnknownEntries: false,
         now: "2026-09-02T00:00:00.000Z",
       });
-      seedSuccessfulObservation(context.db, receiverId, targetId, [], "2026-09-02T00:00:00.000Z");
+      context.db.run("UPDATE backlog_progress SET covered_until = '2026-09-02T00:00:00.000Z'");
       const offline = [
         "2026-09-02T04:00:00.000Z",
         "2026-09-02T03:00:00.000Z",
@@ -467,7 +468,7 @@ describe("取得が途切れた間の投稿の補完", () => {
             ownRegularPostIds: [],
           },
           "2026-09-03T00:00:00.000Z",
-        );
+        )?.();
       };
 
       latest(null);
@@ -557,7 +558,7 @@ describe("取得が途切れた間の投稿の補完", () => {
       setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
       context.backlog.ensure(targetId);
       context.backlog.startFromLatest(targetId, "cursor-1", "2026-09-03T00:00:00.000Z");
-      seedSuccessfulObservation(context.db, receiverA, targetId, [], "2026-09-03T00:00:00.000Z");
+      context.db.run("UPDATE backlog_progress SET covered_until = '2026-09-03T00:00:00.000Z'");
       const alreadyFetched = postAt(
         postIdAt("2026-08-31T00:00:00.000Z"),
         "2026-08-31T00:00:00.000Z",
@@ -1051,6 +1052,106 @@ describe("動いている間に途切れた取得の補完", () => {
     }
   });
 
+  // 遅延した外部キーの違反は、行を足したときではなく COMMIT で失敗する。
+  const enqueueFailures = {
+    投入: "SELECT RAISE(ABORT, 'disk I/O error')",
+    確定: "INSERT INTO unresolved VALUES (999)",
+  };
+  test.each([
+    ["投入", "再起動しても"],
+    ["投入", "動き続けても"],
+    ["確定", "再起動しても"],
+    ["確定", "動き続けても"],
+  ] as const)(
+    "観測を保存した後でキューへの%sに失敗したら、%s、その前に取得した所から補完する",
+    async (stage, after) => {
+      const context = createTestContext();
+      try {
+        const receiverId = addReceiver(context);
+        const targetId = addTarget(context, { userId: "42", handle: "example" });
+        context.routes.add({ targetId, guildId: "g", channelId: "c" });
+        setRouteCreatedAt(context, targetId, "2026-09-01T00:00:00.000Z");
+        context.db.run(
+          "CREATE TABLE unresolved (id INTEGER REFERENCES receivers(id) DEFERRABLE INITIALLY DEFERRED)",
+        );
+        const own = (...posted: string[]) =>
+          posted.map((value) => postAt(postIdAt(time(value)), time(value)));
+        const latest = (at: string, posted: string): InternalTimelineFetchResult => ({
+          ...page(
+            own(posted),
+            `from-${at}`,
+            own(posted).map(({ postId }) => postId),
+          ),
+          fetchedAt: time(at),
+        });
+        const queuedAt = () =>
+          (
+            context.db
+              .query("SELECT post_created_at AS at FROM delivery_queue ORDER BY post_created_at")
+              .all() as Array<{ at: string }>
+          ).map(({ at }) => at);
+        let afterFailure: unknown;
+        /** `results` の通常取得を順に返し、それが尽きて、補完も残っていなければ止まる。 */
+        const run = async (results: InternalTimelineFetchResult[]): Promise<void> => {
+          const controller = new AbortController();
+          const collector = new InternalPollCollector({
+            receiverId,
+            receiverLabel: "receiver-a",
+            client: {
+              async fetchUserTweetsAndReplies(_target, cursor) {
+                if (cursor !== undefined) {
+                  if (results.length === 0) controller.abort();
+                  return page(cursor === "from-03:00" ? own("01:50", "01:30") : [], null, []);
+                }
+                const result = results.shift()!;
+                context.db.run("DROP TRIGGER IF EXISTS temp.fail_enqueue");
+                if (result.fetchedAt === time("02:00")) {
+                  context.db.run(
+                    `CREATE TEMP TRIGGER fail_enqueue BEFORE INSERT ON main.delivery_queue
+                     BEGIN ${enqueueFailures[stage]}; END`,
+                  );
+                  if (results.length === 0) controller.abort();
+                }
+                if (result.fetchedAt === time("03:00")) {
+                  const coveredUntil = context.backlog.get(targetId)?.coveredUntil;
+                  afterFailure = { queued: queuedAt(), coveredUntil };
+                }
+                return result;
+              },
+            },
+            targets: context.targets,
+            observations: context.observations,
+            backlog: new BacklogRepository(context.db),
+            delivery: new DeliveryService(
+              context.routes,
+              context.deliveries,
+              createRecordingSender(),
+            ),
+            selectTargets: (targets) => targets,
+            scheduler: fastScheduler(),
+          });
+          await collector.run(controller.signal);
+        };
+        const untilFailure = [latest("01:00", "00:50"), latest("02:00", "01:50")];
+        const recovered = [latest("03:00", "02:50")];
+        if (after === "再起動しても") {
+          await run(untilFailure);
+          await run(recovered);
+        } else {
+          await run([...untilFailure, ...recovered]);
+        }
+
+        expect(context.observations.listRecent(10).map(({ fetchedAt }) => fetchedAt)).toContain(
+          time("02:00"),
+        );
+        expect(afterFailure).toEqual({ queued: [time("00:50")], coveredUntil: time("01:00") });
+        expect(queuedAt()).toEqual(["00:50", "01:30", "01:50", "02:50"].map(time));
+      } finally {
+        context.db.close();
+      }
+    },
+  );
+
   test("会話のモジュールは、その中の本人の最も新しい投稿の時刻で、前に取得した所まで届いたかを決める", async () => {
     // `latest` の配列 1 つが 1 つのエントリで、中身は投稿時刻である。
     const cases: Array<{
@@ -1168,7 +1269,7 @@ describe("動いている間に途切れた取得の補完", () => {
             ownRegularPostIds,
           },
           time(at),
-        );
+        )?.();
       };
       context.backlog.prepareForStartup(targetId);
       record({ at: "01:00", posted: ["00:50"], cursor: null });
@@ -1202,6 +1303,23 @@ describe("動いている間に途切れた取得の補完", () => {
         notBefore: "01:00",
       });
     });
+  });
+
+  test("途切れたかを決められないまま再起動しても、前に取得した所から補完する", () => {
+    const undecided: Latest[] = [{ at: "02:00" }, { at: "02:00", posted: ["01:50"], cursor: null }];
+    for (const latest of undecided) {
+      withRunningTarget((record, progress, context, targetId) => {
+        record(latest);
+        context.backlog = new BacklogRepository(context.db);
+        context.backlog.prepareForStartup(targetId);
+        record({ at: "03:00", posted: ["02:50", "01:50"] });
+        expect(progress()).toEqual({
+          state: "pending",
+          nextCursor: "from-03:00",
+          notBefore: "01:00",
+        });
+      });
+    }
   });
 
   test("途切れた後のページに次のカーソルが無ければ、次の通常取得で補完を始める", () => {

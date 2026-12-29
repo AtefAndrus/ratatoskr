@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 const TIMESTAMP_DEFAULT = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
@@ -344,6 +344,27 @@ const MIGRATIONS: ReadonlyArray<(database: Database) => void> = [
     `);
   },
   dropHandleUniqueness,
+  (database) => {
+    // 観測の表は大きくなるので、対象ごとの最新の行は、受信アカウントごとに索引を新しい順にたどって探す。
+    database.exec(`
+      ALTER TABLE backlog_progress ADD COLUMN covered_until TEXT;
+
+      UPDATE backlog_progress SET covered_until = (
+        SELECT max((
+          SELECT observations.fetched_at
+          FROM internal_graphql_observations AS observations
+          WHERE observations.receiver_id = receivers.id
+            AND observations.target_id = backlog_progress.target_id
+            AND observations.response_status = 200
+            AND json_type(observations.variables_json, '$.cursor') IS NULL
+            AND observations.error IS NULL AND observations.parse_error IS NULL
+          ORDER BY observations.fetched_at DESC
+          LIMIT 1
+        ))
+        FROM receivers
+      );
+    `);
+  },
 ];
 
 /**
