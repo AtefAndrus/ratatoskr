@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 
 import {
   EXPIRING_AUDIT_TABLES,
@@ -17,7 +17,7 @@ import {
   recordSql,
   type TestContext,
 } from "./helpers/database";
-import { advanceTimers } from "./helpers/timers";
+import { useFakeTimers, useRealTimers, advanceTimers } from "./helpers/timers";
 
 describe("保持期間の整理の分割", () => {
   test("失敗した観測と監査用の記録は監査期限まで残し、成功した観測は通常期限で消す", async () => {
@@ -449,7 +449,7 @@ describe("保持期間の定期の整理", () => {
   const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString();
 
   afterEach(() => {
-    jest.useRealTimers();
+    useRealTimers();
   });
 
   test("本文、成功した観測、失敗した観測を、それぞれの保持日数で落とす", async () => {
@@ -492,7 +492,7 @@ describe("保持期間の定期の整理", () => {
   });
 
   async function runLoop(context: TestContext, ms: number): Promise<void> {
-    jest.useFakeTimers({ now: NOW });
+    useFakeTimers({ now: NOW });
     const controller = new AbortController();
     const running = runRetentionLoop({
       maintenance: context.maintenance,
