@@ -134,10 +134,11 @@ export class DeliveryService {
     return await this.deliverBatch([post], attemptedAt);
   }
 
+  /** `afterEnqueue` はキューへの投入と同じトランザクションで呼び、それが返した関数は、確定した直後に呼ぶ。 */
   async deliverBatch(
     posts: readonly DeliverablePost[],
     attemptedAt: string,
-    afterEnqueue: () => void = () => undefined,
+    afterEnqueue: () => (() => void) | null = () => null,
   ): Promise<DeliveryResult> {
     const result: DeliveryResult = { queued: 0, skipped: 0, filtered: 0 };
     const candidates: Array<{ input: NewQueuedDelivery; reobserved: boolean }> = [];
@@ -148,6 +149,7 @@ export class DeliveryService {
     }
     const enqueued: QueueKey[] = [];
     let recordedDuplicates = 0;
+    const afterCommit: Array<(() => void) | null> = [];
     this.deliveries.enqueueBatch(
       candidates.map(({ input }) => input),
       (keys) => {
@@ -168,9 +170,10 @@ export class DeliveryService {
           });
           recordedDuplicates += 1;
         }
-        afterEnqueue();
+        afterCommit.push(afterEnqueue());
       },
     );
+    for (const run of afterCommit) run?.();
     metrics.increment("delivery.skipped_duplicate", recordedDuplicates);
     result.queued = enqueued.length;
     if (enqueued.length > 0) void this.schedule(enqueued);

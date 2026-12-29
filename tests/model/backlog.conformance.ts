@@ -38,7 +38,7 @@ type State = [
   crashes: number,
   startup: "none" | "awaiting" | "done",
   covered: number,
-  lastOk: number,
+  saved: number,
   state: "none" | "pending" | "complete",
   cursor: number,
   notBefore: number,
@@ -58,6 +58,8 @@ class SimulatedReceiver {
   request: PendingRequest | null = null;
   polled: Promise<unknown> = Promise.resolve();
   readonly collector: InternalPollCollector;
+  /** 次の応答で、送信キューへの投入を COMMIT で失敗させる。 */
+  failsToSave = false;
 
   constructor(
     context: TestContext,
@@ -65,6 +67,14 @@ class SimulatedReceiver {
     receiverId: number,
     posted: () => number,
   ) {
+    const { deliveries } = context;
+    const failingDeliveries = Object.assign(Object.create(deliveries) as typeof deliveries, {
+      enqueueBatch: (...[inputs, afterEnqueue]: Parameters<typeof deliveries.enqueueBatch>) =>
+        deliveries.enqueueBatch(inputs, (keys) => {
+          afterEnqueue(keys);
+          if (this.failsToSave) context.db.run("INSERT INTO unresolved VALUES (0)");
+        }),
+    });
     this.collector = new InternalPollCollector({
       receiverId,
       receiverLabel: String(receiverId),
@@ -83,7 +93,7 @@ class SimulatedReceiver {
       targets: context.targets,
       observations: context.observations,
       backlog,
-      delivery: new DeliveryService(context.routes, context.deliveries, createRecordingSender()),
+      delivery: new DeliveryService(context.routes, failingDeliveries, createRecordingSender()),
       selectTargets: (targets) => targets,
     });
   }
@@ -145,6 +155,13 @@ class World {
           }),
         );
         return;
+      case "FailSaving":
+        receiver.failsToSave = true;
+        await expect(this.respond(receiver, this.page(receiver.request!))).rejects.toThrow(
+          "FOREIGN KEY constraint failed",
+        );
+        receiver.failsToSave = false;
+        return;
       case "ExpireLease":
         jest.advanceTimersByTime(LEASE_MS);
         return;
@@ -165,12 +182,6 @@ class World {
     const coverage = this.backlog["coverage"].get(this.target.id);
     const leased =
       typeof progress?.leaseUntil === "string" && Date.parse(progress.leaseUntil) > Date.now();
-    const lastOk = this.context.db
-      .query(
-        `SELECT max(fetched_at) AS fetchedAt FROM internal_graphql_observations
-         WHERE response_status = 200 AND json_type(variables_json, '$.cursor') IS NULL`,
-      )
-      .get() as { fetchedAt: string | null };
     const queued = this.context.db
       .query("SELECT post_id AS postId FROM delivery_queue ORDER BY length(post_id), post_id")
       .all() as Array<{ postId: string }>;
@@ -178,7 +189,7 @@ class World {
       queued: queued.map(({ postId }) => this.postedAt.findIndex((at) => idOf(at) === postId) + 1),
       startup: this.up ? startupOf(coverage?.phase) : "none",
       covered: this.up ? this.countUntil(coverage?.until ?? null) : 0,
-      lastOk: this.countUntil(lastOk.fetchedAt),
+      saved: this.countUntil(progress?.coveredUntil ?? null),
       state: progress?.state ?? "none",
       cursor: Number(progress?.nextCursor ?? this.noCursor),
       notBefore: this.countUntil(progress?.notBefore ?? null),
@@ -261,7 +272,7 @@ function expected(key: string): ReturnType<World["observe"]> {
     ,
     startup,
     covered,
-    lastOk,
+    saved,
     state,
     cursor,
     notBefore,
@@ -273,7 +284,7 @@ function expected(key: string): ReturnType<World["observe"]> {
     queued: queued.toSorted((a, b) => a - b),
     startup,
     covered,
-    lastOk,
+    saved,
     state,
     cursor,
     notBefore,
@@ -322,6 +333,10 @@ test("補完のモデルのすべての遷移が、実際のコードでも同�
   // 通過済みの遷移を挟まないと道筋が増え、初期状態からの再生を繰り返す分だけ遅くなる。
   const { paths } = await loadPaths(4);
   const context = createTestContext();
+  // 遅延した外部キーの違反は、行を足したときではなく COMMIT で失敗する。
+  context.db.run(
+    "CREATE TABLE unresolved (id INTEGER REFERENCES receivers(id) DEFERRABLE INITIALLY DEFERRED)",
+  );
   const compared = new Set<Transition>();
   for (const path of paths) await replay(context, path, compared);
   context.db.close();

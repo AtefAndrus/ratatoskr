@@ -115,6 +115,7 @@ test("スキーマ 7 の DB に稼働記録と失敗時刻の索引を足し、�
         old.exec(`
         DROP TABLE process_runs;
         DROP INDEX internal_graphql_observations_error_fetched_idx;
+        ALTER TABLE backlog_progress DROP COLUMN covered_until;
         UPDATE schema_meta SET version = 7;
         INSERT INTO external_exchanges (source, occurred_at, method, url)
         VALUES ('x_push_registration', '2026-09-01T00:00:00.000Z', 'GET', 'https://example.test');
