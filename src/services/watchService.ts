@@ -65,6 +65,18 @@ export interface WatchSuggestion {
   sharesHandle: boolean;
 }
 
+export function removeWatchRoute(
+  targets: TargetRepository,
+  routes: RouteRepository,
+  targetId: number,
+  channelId: string,
+) {
+  return targets.unregister(targetId, () => ({
+    removed: routes.remove(targetId, channelId),
+    remaining: routes.countByTarget(targetId),
+  }));
+}
+
 /**
  * /watch コマンドの実体。監視対象の X 側設定、監視対象の登録、経路の追加削除をまとめる。
  * 監視対象と投稿先チャンネルは n:m で、同じ対象を複数チャンネルへ、同じチャンネルへ複数対象を流せる。
@@ -162,10 +174,12 @@ export class WatchService {
     const target = this.findTargetToRemove(input.handle);
     if (target === null) return { removed: false, targetDisabled: false };
     // X 側のフォローは解除しない (Web Push の再有効化を速くするため)。
-    const { removed, disabled } = this.targets.unregister(target.id, () => ({
-      removed: this.routes.remove(target.id, input.channelId),
-      remaining: this.routes.countByTarget(target.id),
-    }));
+    const { removed, disabled } = removeWatchRoute(
+      this.targets,
+      this.routes,
+      target.id,
+      input.channelId,
+    );
     if (!removed) return { removed: false, targetDisabled: false };
     logger.info("Watch route removed", { target: target.handle, channelId: input.channelId });
     return {
