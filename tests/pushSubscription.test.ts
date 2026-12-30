@@ -149,36 +149,28 @@ describe("Web Push の購読の用意", () => {
   });
 
   test("X の応答待ちに同じラベルで受信アカウントを作り直しても登録時刻を引き継がない", async () => {
-    const context = createTestContext();
-    try {
-      const id = addSubscribedReceiver(context);
-      const error = await register(context, id, async () => {
-        context.receivers.remove("receiver-a");
-        expect(addReceiver(context)).toBe(id);
-        context.db.run("UPDATE receivers SET created_at = '2000-01-01T00:00:00.000Z'");
-        return new Response("{}");
-      }).catch((cause: unknown) => cause);
-      expect(context.receivers.listSummaries()[0]?.pushRegisteredAt).toBeNull();
-      expect(error).toBeInstanceOf(Error);
-      expect(error).toMatchObject({ message: "受信アカウントが削除されたか、入れ替わりました" });
-    } finally {
-      context.db.close();
-    }
+    using context = createTestContext();
+    const id = addSubscribedReceiver(context);
+    const error = await register(context, id, async () => {
+      context.receivers.remove("receiver-a");
+      expect(addReceiver(context)).toBe(id);
+      context.db.run("UPDATE receivers SET created_at = '2000-01-01T00:00:00.000Z'");
+      return new Response("{}");
+    }).catch((cause: unknown) => cause);
+    expect(context.receivers.listSummaries()[0]?.pushRegisteredAt).toBeNull();
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({ message: "受信アカウントが削除されたか、入れ替わりました" });
   });
 
   test("受信アカウントが入れ替わった後に X が登録を拒否したら元のエラーを返す", async () => {
-    const context = createTestContext();
-    try {
-      const id = addSubscribedReceiver(context);
-      const failure = register(context, id, async () => {
-        context.receivers.remove("receiver-a");
-        expect(addReceiver(context, "receiver-b")).toBe(id);
-        return new Response("denied", { status: 403 });
-      });
-      await expect(failure).rejects.toBeInstanceOf(XPushRegistrationError);
-    } finally {
-      context.db.close();
-    }
+    using context = createTestContext();
+    const id = addSubscribedReceiver(context);
+    const failure = register(context, id, async () => {
+      context.receivers.remove("receiver-a");
+      expect(addReceiver(context, "receiver-b")).toBe(id);
+      return new Response("denied", { status: 403 });
+    });
+    await expect(failure).rejects.toBeInstanceOf(XPushRegistrationError);
   });
 
   test("購読と登録の応答待ちに認証情報を更新しても購読と登録時刻を保存する", async () => {
@@ -203,163 +195,141 @@ describe("Web Push の購読の用意", () => {
   });
 
   test("X への登録が通ったら時刻とやり取りを保存し、次からは X を呼ばない", async () => {
-    const context = createTestContext();
-    try {
-      const id = addSubscribedReceiver(context);
-      clearRecentLogs();
-      const bodies: unknown[] = [];
-      const respond = async (init: RequestInit) => {
-        bodies.push(JSON.parse(String(init.body)));
-        return new Response('{"ok":true}');
-      };
+    using context = createTestContext();
+    const id = addSubscribedReceiver(context);
+    clearRecentLogs();
+    const bodies: unknown[] = [];
+    const respond = async (init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response('{"ok":true}');
+    };
 
-      const first = await register(context, id, respond);
+    const first = await register(context, id, respond);
 
-      expect(first.authVerified).toBe(true);
-      expect(first.receiver.push?.registeredAt).toEqual(expect.any(String));
-      expect(context.exchanges.listRecent(10)).toEqual([
-        {
-          id: 1,
-          source: "x_push_registration",
-          receiverId: id,
-          occurredAt: expect.any(String),
-          method: "POST",
-          url: LOGIN_URL,
-          requestSummaryJson: '{"receiver":"receiver-a","secrets":"redacted"}',
-          responseStatus: 200,
-          responseText: '{"ok":true}',
-          error: null,
-        },
-      ]);
+    expect(first.authVerified).toBe(true);
+    expect(first.receiver.push?.registeredAt).toEqual(expect.any(String));
+    expect(context.exchanges.listRecent(10)).toEqual([
+      {
+        id: 1,
+        source: "x_push_registration",
+        receiverId: id,
+        occurredAt: expect.any(String),
+        method: "POST",
+        url: LOGIN_URL,
+        requestSummaryJson: '{"receiver":"receiver-a","secrets":"redacted"}',
+        responseStatus: 200,
+        responseText: '{"ok":true}',
+        error: null,
+      },
+    ]);
 
-      expect(context.exchanges.listRecent(10)[0]?.occurredAt).toBe(
-        first.receiver.push?.registeredAt ?? "",
-      );
+    expect(context.exchanges.listRecent(10)[0]?.occurredAt).toBe(
+      first.receiver.push?.registeredAt ?? "",
+    );
 
-      const second = await register(context, id, respond);
+    const second = await register(context, id, respond);
 
-      expect(second.authVerified).toBe(false);
-      expect(second.receiver.push?.registeredAt).toBe(first.receiver.push?.registeredAt);
-      expect(bodies).toEqual([
-        {
-          push_device_info: expect.objectContaining({
-            token: "https://push.example/1",
-            encryption_key1: "p256dh",
-            encryption_key2: "secret",
-          }),
-        },
-      ]);
-      expect(getRecentLogs({ level: "info" })).toEqual([
-        expect.stringContaining(
-          'Web Push subscription registered with X {"receiver":"receiver-a"}',
-        ),
-      ]);
-    } finally {
-      context.db.close();
-    }
+    expect(second.authVerified).toBe(false);
+    expect(second.receiver.push?.registeredAt).toBe(first.receiver.push?.registeredAt);
+    expect(bodies).toEqual([
+      {
+        push_device_info: expect.objectContaining({
+          token: "https://push.example/1",
+          encryption_key1: "p256dh",
+          encryption_key2: "secret",
+        }),
+      },
+    ]);
+    expect(getRecentLogs({ level: "info" })).toEqual([
+      expect.stringContaining('Web Push subscription registered with X {"receiver":"receiver-a"}'),
+    ]);
   });
 
   test("X に拒否されたら応答ごと保存して投げ直し、未登録のままにする", async () => {
-    const context = createTestContext();
-    try {
-      const id = addSubscribedReceiver(context);
+    using context = createTestContext();
+    const id = addSubscribedReceiver(context);
 
-      const failure = register(context, id, async () => new Response("denied", { status: 403 }));
+    const failure = register(context, id, async () => new Response("denied", { status: 403 }));
 
-      const error = await failure.catch((cause: unknown) => cause);
-      expect(error).toBeInstanceOf(XPushRegistrationError);
-      expect(error).toMatchObject({ result: { status: 403 } });
-      expect(context.exchanges.listRecent(10)).toMatchObject([
-        {
-          source: "x_push_registration",
-          receiverId: id,
-          url: LOGIN_URL,
-          responseStatus: 403,
-          responseText: "denied",
-          error: "XへのWeb Push登録が失敗しました: HTTP 403",
-        },
-      ]);
-      expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
-    } finally {
-      context.db.close();
-    }
+    const error = await failure.catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(XPushRegistrationError);
+    expect(error).toMatchObject({ result: { status: 403 } });
+    expect(context.exchanges.listRecent(10)).toMatchObject([
+      {
+        source: "x_push_registration",
+        receiverId: id,
+        url: LOGIN_URL,
+        responseStatus: 403,
+        responseText: "denied",
+        error: "XへのWeb Push登録が失敗しました: HTTP 403",
+      },
+    ]);
+    expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
   });
 
   test("応答が返らなかった登録も保存し、停止の指示を要求へ渡す", async () => {
-    const context = createTestContext();
-    try {
-      const id = addSubscribedReceiver(context);
-      const controller = new AbortController();
+    using context = createTestContext();
+    const id = addSubscribedReceiver(context);
+    const controller = new AbortController();
 
-      const failure = register(
-        context,
-        id,
-        async (init) => {
-          controller.abort();
-          expect(init.signal?.aborted).toBe(true);
-          throw new Error("connection reset");
-        },
-        { signal: controller.signal },
-      );
+    const failure = register(
+      context,
+      id,
+      async (init) => {
+        controller.abort();
+        expect(init.signal?.aborted).toBe(true);
+        throw new Error("connection reset");
+      },
+      { signal: controller.signal },
+    );
 
-      await expect(failure).rejects.toThrow("connection reset");
-      expect(context.exchanges.listRecent(10)).toMatchObject([
-        {
-          source: "x_push_registration",
-          occurredAt: expect.any(String),
-          responseStatus: null,
-          responseText: null,
-          error: "connection reset",
-        },
-      ]);
-      expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
-    } finally {
-      context.db.close();
-    }
+    await expect(failure).rejects.toThrow("connection reset");
+    expect(context.exchanges.listRecent(10)).toMatchObject([
+      {
+        source: "x_push_registration",
+        occurredAt: expect.any(String),
+        responseStatus: null,
+        responseText: null,
+        error: "connection reset",
+      },
+    ]);
+    expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
   });
 
   test("X が成功を返しても保存に失敗したら、その失敗を残して未登録のままにする", async () => {
-    const context = createTestContext();
-    try {
-      const id = addSubscribedReceiver(context);
-      const record = context.exchanges.record.bind(context.exchanges);
-      spyOn(context.exchanges, "record")
-        .mockImplementation(record)
-        .mockImplementationOnce(() => {
-          throw new Error("disk full");
-        });
-
-      await expect(register(context, id, async () => new Response("{}"))).rejects.toThrow(
-        "disk full",
-      );
-      expect(context.exchanges.listRecent(10)).toMatchObject([
-        { source: "x_push_registration", responseStatus: null, error: "disk full" },
-      ]);
-      expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
-    } finally {
-      context.db.close();
-    }
-  });
-
-  test("登録した時刻の保存に失敗しても、その失敗を残して未登録のままにする", async () => {
-    const context = createTestContext();
-    try {
-      const id = addSubscribedReceiver(context);
-      spyOn(context.receivers, "markPushRegistered").mockImplementation(() => {
+    using context = createTestContext();
+    const id = addSubscribedReceiver(context);
+    const record = context.exchanges.record.bind(context.exchanges);
+    spyOn(context.exchanges, "record")
+      .mockImplementation(record)
+      .mockImplementationOnce(() => {
         throw new Error("disk full");
       });
 
-      await expect(register(context, id, async () => new Response("{}"))).rejects.toThrow(
-        "disk full",
-      );
-      expect(context.exchanges.listRecent(10)).toMatchObject([
-        { source: "x_push_registration", responseStatus: null, error: "disk full" },
-        { source: "x_push_registration", responseStatus: 200, error: null },
-      ]);
-      expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
-    } finally {
-      context.db.close();
-    }
+    await expect(register(context, id, async () => new Response("{}"))).rejects.toThrow(
+      "disk full",
+    );
+    expect(context.exchanges.listRecent(10)).toMatchObject([
+      { source: "x_push_registration", responseStatus: null, error: "disk full" },
+    ]);
+    expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
+  });
+
+  test("登録した時刻の保存に失敗しても、その失敗を残して未登録のままにする", async () => {
+    using context = createTestContext();
+    const id = addSubscribedReceiver(context);
+    spyOn(context.receivers, "markPushRegistered").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+
+    await expect(register(context, id, async () => new Response("{}"))).rejects.toThrow(
+      "disk full",
+    );
+    expect(context.exchanges.listRecent(10)).toMatchObject([
+      { source: "x_push_registration", responseStatus: null, error: "disk full" },
+      { source: "x_push_registration", responseStatus: 200, error: null },
+    ]);
+    expect(context.receivers.getById(id)?.push?.registeredAt).toBeNull();
   });
 
   test("購読が無いときと取り直しを頼まれたときは、AutoPush から購読を取って X へ登録する", async () => {
@@ -408,29 +378,25 @@ describe("Web Push の購読の用意", () => {
 
 describe("ReceiverSupervisor が用意する購読", () => {
   test("起動時は保存済みの購読を使い、X へ登録したときだけ認証の成功に数える", async () => {
-    const context = createTestContext();
-    try {
-      const id = addSubscribedReceiver(context);
+    using context = createTestContext();
+    const id = addSubscribedReceiver(context);
 
-      const registering = await supervise(context, []);
-      const registeredAt = context.receivers.getById(id)?.push?.registeredAt;
-      expect(registering).toEqual({
-        uaids: ["uaid"],
-        outcomes: ["ok"],
-        registeredAt,
-        requestsStopped: [true],
-      });
-      expect(registeredAt).toEqual(expect.any(String));
+    const registering = await supervise(context, []);
+    const registeredAt = context.receivers.getById(id)?.push?.registeredAt;
+    expect(registering).toEqual({
+      uaids: ["uaid"],
+      outcomes: ["ok"],
+      registeredAt,
+      requestsStopped: [true],
+    });
+    expect(registeredAt).toEqual(expect.any(String));
 
-      expect(await supervise(context, [])).toEqual({
-        uaids: ["uaid"],
-        outcomes: [],
-        registeredAt,
-        requestsStopped: [],
-      });
-    } finally {
-      context.db.close();
-    }
+    expect(await supervise(context, [])).toEqual({
+      uaids: ["uaid"],
+      outcomes: [],
+      registeredAt,
+      requestsStopped: [],
+    });
   });
 
   test("購読を取り直して X への登録に失敗したら同じ購読で再試行する", async () => {
@@ -462,24 +428,20 @@ describe("ReceiverSupervisor が用意する購読", () => {
   });
 
   test("AutoPush の UAID が変わったら、購読を取り直してからつなぎ直す", async () => {
-    const context = createTestContext();
-    try {
-      const id = addSubscribedReceiver(context);
-      context.receivers.markPushRegistered(
-        context.receivers.getById(id)!,
-        "2026-01-01T00:00:00.000Z",
-      );
+    using context = createTestContext();
+    const id = addSubscribedReceiver(context);
+    context.receivers.markPushRegistered(
+      context.receivers.getById(id)!,
+      "2026-01-01T00:00:00.000Z",
+    );
 
-      const result = await supervise(context, [new autopush.AutopushUaidChangedError("other")]);
+    const result = await supervise(context, [new autopush.AutopushUaidChangedError("other")]);
 
-      expect(result.uaids).toEqual(["uaid", "uaid-1"]);
-      expect(result.outcomes).toEqual(["ok"]);
-      expect(Date.parse(result.registeredAt ?? "")).toBeGreaterThan(Date.parse("2026-01-01"));
-      expect(result.requestsStopped).toEqual([true]);
-      expect(context.receivers.getById(id)?.push?.session.uaid).toBe("uaid-1");
-    } finally {
-      context.db.close();
-    }
+    expect(result.uaids).toEqual(["uaid", "uaid-1"]);
+    expect(result.outcomes).toEqual(["ok"]);
+    expect(Date.parse(result.registeredAt ?? "")).toBeGreaterThan(Date.parse("2026-01-01"));
+    expect(result.requestsStopped).toEqual([true]);
+    expect(context.receivers.getById(id)?.push?.session.uaid).toBe("uaid-1");
   });
 
   test("起動時と取り直しのどちらでも、X が登録を拒んだ理由が認証のときだけ、認証の失敗に数える", async () => {
@@ -498,19 +460,15 @@ describe("ReceiverSupervisor が用意する購読", () => {
     for (const [{ registeredAt, listens, uaids }, { status, outcome }] of cases.flatMap((item) =>
       responses.map((response) => [item, response] as const),
     )) {
-      const context = createTestContext();
-      try {
-        const id = addSubscribedReceiver(context);
-        if (registeredAt !== null)
-          context.receivers.markPushRegistered(context.receivers.getById(id)!, registeredAt);
+      using context = createTestContext();
+      const id = addSubscribedReceiver(context);
+      if (registeredAt !== null)
+        context.receivers.markPushRegistered(context.receivers.getById(id)!, registeredAt);
 
-        expect(await supervise(context, [...listens], status)).toMatchObject({
-          uaids,
-          outcomes: [outcome],
-        });
-      } finally {
-        context.db.close();
-      }
+      expect(await supervise(context, [...listens], status)).toMatchObject({
+        uaids,
+        outcomes: [outcome],
+      });
     }
   });
 });
