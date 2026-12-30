@@ -120,9 +120,11 @@ export class XInternalGraphqlClient {
   async fetchUserTweetsAndReplies(
     target: InternalTimelineTarget,
     bottomCursor?: string,
+    signal?: AbortSignal,
   ): Promise<InternalTimelineFetchResult> {
     const response = await this.request({
       operation: "UserTweetsAndReplies",
+      signal,
       variables: {
         userId: target.userId,
         count: 20,
@@ -193,15 +195,32 @@ export class XInternalGraphqlClient {
     return { ...response, parseError, post };
   }
 
+  private async loadConfiguration(signal?: AbortSignal): Promise<InternalGraphqlConfiguration> {
+    signal?.throwIfAborted();
+    if (typeof this.configuration !== "function") return this.configuration;
+    if (!signal) return this.configuration();
+
+    // 設定取得は他の受信アカウントと共有するため、停止した呼び出しだけ待機を抜ける。
+    const aborted = Promise.withResolvers<never>();
+    const onAbort = () => aborted.reject(signal.reason);
+    signal.addEventListener("abort", onAbort);
+    try {
+      return await Promise.race([this.configuration(), aborted.promise]);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+
   private async request(input: {
+    signal?: AbortSignal;
     operation: OperationName;
     variables: Record<string, unknown>;
     fieldToggles: Record<string, boolean>;
     referer: string;
   }): Promise<InternalGraphqlResponse> {
     const fetchedAt = new Date().toISOString();
-    const configuration =
-      typeof this.configuration === "function" ? await this.configuration() : this.configuration;
+    const configuration = await this.loadConfiguration(input.signal);
+    input.signal?.throwIfAborted();
     const operation = configuration.operations[input.operation];
     const url = new URL(`/i/api/graphql/${operation.queryId}/${input.operation}`, "https://x.com");
     url.searchParams.set("variables", JSON.stringify(input.variables));
@@ -217,6 +236,7 @@ export class XInternalGraphqlClient {
     let error: string | null = null;
     try {
       transactionId = await generateClientTransactionId("GET", url.pathname, pair);
+      input.signal?.throwIfAborted();
       const response = await this.fetchImplementation(url, {
         headers: {
           ...xSessionHeaders(this.credentials),
@@ -224,7 +244,7 @@ export class XInternalGraphqlClient {
           Referer: input.referer,
           "x-client-transaction-id": transactionId,
         },
-        signal: requestSignal(),
+        signal: requestSignal(input.signal),
       });
       responseStatus = response.status;
       // 転送先の 404 は、この要求に付けた transaction ID を X が拒否したことを示さないので数えない。
@@ -237,6 +257,7 @@ export class XInternalGraphqlClient {
       rateLimitResetAt = parseResetHeader(response.headers.get("x-rate-limit-reset"));
       if (!response.ok) error = `X内部GraphQL APIがHTTP ${response.status}を返しました`;
     } catch (requestFailure) {
+      input.signal?.throwIfAborted();
       error = errorText(requestFailure);
     }
     return {

@@ -721,3 +721,44 @@ function pairRecordingFetch(
     );
   }) as typeof fetch;
 }
+
+test("設定取得中に停止すると共有設定を待たずに抜け、投稿を要求しない", async () => {
+  const controller = new AbortController();
+  const pending = Promise.withResolvers<ReturnType<typeof pairConfiguration>>();
+  const used: string[] = [];
+  const client = pairClient(
+    () => pending.promise,
+    pairRecordingFetch(used, () => 200),
+    [0],
+  );
+  const pollTarget = { userId: "42", handle: "example" };
+  const request = client.fetchUserTweetsAndReplies(pollTarget, "cursor", controller.signal);
+  controller.abort();
+  try {
+    await expect(Promise.race([request, Bun.sleep(100)])).rejects.toBe(controller.signal.reason);
+  } finally {
+    pending.resolve(pairConfiguration());
+    await request.catch(() => undefined);
+  }
+  expect(used).toHaveLength(0);
+  await client.fetchUserTweetsAndReplies(pollTarget);
+  expect(used).toHaveLength(1);
+});
+
+test("投稿を要求した後の停止も HTTP に伝わる", async () => {
+  const controller = new AbortController();
+  let signal: AbortSignal | undefined;
+  const fetchImplementation = (async (_url: unknown, init: RequestInit) => {
+    signal = init.signal ?? undefined;
+    return new Response("{}");
+  }) as typeof fetch;
+  const client = pairClient(pairConfiguration(), fetchImplementation, [0]);
+  await client.fetchUserTweetsAndReplies(
+    { userId: "42", handle: "example" },
+    undefined,
+    controller.signal,
+  );
+  expect(signal?.aborted).toBe(false);
+  controller.abort();
+  expect(signal?.aborted).toBe(true);
+});

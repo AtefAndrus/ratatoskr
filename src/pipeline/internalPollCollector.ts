@@ -137,6 +137,7 @@ export class InternalPollCollector {
             });
           }
         } catch (error) {
+          if (signal.aborted && error === signal.reason) break;
           // 保存や配信で例外が出ても収集ループは止めない。
           metrics.increment("internal.poll_errors");
           this.status.lastError = errorText(error);
@@ -206,6 +207,7 @@ export class InternalPollCollector {
     const result = await this.deps.client.fetchUserTweetsAndReplies(
       target,
       mode.kind === "backfill" ? mode.cursor : undefined,
+      signal,
     );
     // 保存や配信で落ちても認証の判断材料は失わないよう、応答を得た時点で先に渡す。
     // 停止後に返ってきた応答は使わない。古い認証情報の結果が次のループへ持ち越される。
