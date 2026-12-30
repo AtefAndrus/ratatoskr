@@ -4,6 +4,7 @@ import { ReceiverRepository, type ReceiverCredentialsInput } from "./db/reposito
 import { RouteRepository } from "./db/repositories/routes";
 import { TargetRepository } from "./db/repositories/targets";
 import { runAdminCommand } from "./http/adminClient";
+import { removeWatchRoute } from "./services/watchService";
 import { upsertEnvValue } from "./utils/envFile";
 import { errorText } from "./utils/errorText";
 import { readHiddenLine } from "./utils/hiddenInput";
@@ -17,6 +18,7 @@ const USAGE = `使用方法:
   bun run src/cli.ts receiver:disable <label>  受信用 X アカウントを無効にする
   bun run src/cli.ts receiver:remove <label>   受信用 X アカウントを削除する
   bun run src/cli.ts watch:list                監視対象と投稿先チャンネルの一覧を表示する
+  bun run src/cli.ts watch:remove <XユーザーID> <チャンネルID>  投稿先とその送信履歴、キューを削除する
   bun run src/cli.ts env:set <NAME> [file]     値を非表示入力して .env.local (既定) に書き込む
   bun run src/cli.ts admin <path> [query]      管理 API を署名付きで叩く (例: admin /admin/metrics)
 
@@ -111,6 +113,21 @@ async function main(name: string | undefined, rest: string[]): Promise<void> {
         console.log(`${label} を削除しました。`);
         break;
       }
+      case "watch:remove": {
+        const userId = requireArgument(rest[0], "X ユーザー ID").replace(/^user:/, "");
+        const channelId = requireArgument(rest[1], "チャンネル ID").replace(/^channel:/, "");
+        const routes = new RouteRepository(db);
+        const route = routes
+          .listAll()
+          .find((item) => item.userId === userId && item.channelId === channelId);
+        if (
+          !route ||
+          !removeWatchRoute(new TargetRepository(db), routes, route.targetId, channelId).removed
+        )
+          throw new Error("指定した投稿先が見つかりません。");
+        console.log("投稿先を削除しました。");
+        break;
+      }
       case "watch:list": {
         const targets = new TargetRepository(db);
         const routes = new RouteRepository(db);
@@ -121,7 +138,7 @@ async function main(name: string | undefined, rest: string[]): Promise<void> {
         }
         for (const route of all) {
           console.log(
-            `@${route.handle}\t${route.displayName}\tguild:${route.guildId}\tchannel:${route.channelId}`,
+            `@${route.handle}\t${route.displayName}\tuser:${route.userId}\tguild:${route.guildId}\tchannel:${route.channelId}`,
           );
         }
         const disabled = targets.listAll().filter((target) => !target.enabled);
