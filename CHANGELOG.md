@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.10.4] - 2026-12-30
+
+
+### Fixed
+
+- 削除済みチャンネルへの再送を CLI から止められるようにする (#168)
+- 内部エラーを終了コードに反映し、停止後の定期取得を防ぐ (#169)
+
+
+### Testing
+
+- DB を閉じるだけの後処理をテスト共通の using にまとめる (#170)
+
+
 ## [0.10.3] - 2026-12-29
 
 
@@ -487,6 +501,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.10.4]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.0...v0.10.1
