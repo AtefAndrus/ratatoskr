@@ -1,4 +1,4 @@
-import { loadEnvFile } from "./config";
+import { databasePathFrom, loadEnvFile } from "./config";
 import { openDatabase } from "./db";
 import { ReceiverRepository, type ReceiverCredentialsInput } from "./db/repositories/receivers";
 import { RouteRepository } from "./db/repositories/routes";
@@ -27,7 +27,6 @@ admin は ADMIN_API_SECRET と、宛先の ADMIN_BASE_URL (既定 http://localho
 
 loadEnvFile();
 const [, , command, ...args] = process.argv;
-const databasePath = process.env.DATABASE_PATH?.trim() || "data/ratatoskr.db";
 
 try {
   await main(command, args);
@@ -54,7 +53,7 @@ async function main(name: string | undefined, rest: string[]): Promise<void> {
     console.log(`${variable} を ${file} に保存しました。`);
     return;
   }
-  const db = openDatabase(databasePath);
+  const db = openDatabase(databasePathFrom(process.env.DATABASE_PATH));
   try {
     const receivers = new ReceiverRepository(
       db,
