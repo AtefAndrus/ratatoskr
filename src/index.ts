@@ -123,30 +123,21 @@ async function bootstrap(): Promise<void> {
       auditRetentionDays: config.auditRetentionDays,
       signal: abortController.signal,
     }),
-  ];
-  const background = Promise.all(backgroundTasks);
-
-  let shuttingDown = false;
-  const shutdown = (reason: ProcessStopReason): void => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    logger.info("Shutting down", { reason });
-    abortController.abort();
-    void Promise.allSettled(backgroundTasks).then(async (results) => {
-      for (const result of results) {
-        if (result.status === "rejected") {
-          logger.error("Background task failed during shutdown", { error: result.reason });
-        }
-      }
-      await httpServer.stop();
-      await client.destroy();
-      delivery.saveUnsavedOutcomes();
-      processRun?.stop(reason);
-      db.close();
-      logger.info("Shutdown complete");
-      process.exit();
-    });
-  };
+  ].map(async (task) => {
+    try {
+      await task;
+    } catch (error) {
+      logger.error("Background task failed", { error });
+      throw error;
+    }
+  });
+  const shutdown = createShutdown(abortController, backgroundTasks, async (reason) => {
+    await httpServer.stop();
+    await client.destroy();
+    delivery.saveUnsavedOutcomes();
+    processRun?.stop(reason);
+    db.close();
+  });
   process.on("SIGINT", () => {
     shutdown("SIGINT");
   });
@@ -162,27 +153,50 @@ async function bootstrap(): Promise<void> {
   });
 
   try {
-    await background;
-  } catch (error) {
-    if (shuttingDown) return;
-    logger.error("Background task failed, shutting down", { error });
-    // 受信の監督などが例外で終わっても、Discord の接続と HTTP サーバーが残ってプロセスは終わらず、
-    // /health が 200 のまま中継だけが止まる。配信の完了を待つ通常の停止処理を通して終了し、コンテナを起動し直させる。
-    process.exitCode = 1;
+    await Promise.all(backgroundTasks);
+  } catch {
     shutdown("backgroundTaskFailed");
-    // 停止処理は背景の処理の終了を期限なしで待つ。SIGTERM なら Kubernetes が猶予の 30 秒の後に強制終了するが、
-    // ここでは誰も止めないので、Discord の 429 の再試行などで待ちが終わらなくても同じ 30 秒で終了する。
-    // 受信ループはキューへの保存まで待つ。送信中の 1 件を待つのは停止処理に入ってからなので、この期限に含まれる。
-    setTimeout(() => {
-      logger.error("Shutdown after background task failure timed out");
-      process.exit(1);
-    }, 30_000).unref();
   }
 }
 
-bootstrap().catch((error: unknown) => {
-  logger.error("ratatoskr failed to start", { error });
-  // exitCode だけでは、監視のタイマーや起動途中の Discord の接続が残ってプロセスが終わらない。
-  // ここに来るのは停止処理を登録する前の失敗だけなので、待つべき配信は無い。
-  process.exit(1);
-});
+export function createShutdown(
+  abortController: AbortController,
+  backgroundTasks: Promise<unknown>[],
+  cleanup: (reason: ProcessStopReason) => Promise<void>,
+) {
+  let shuttingDown = false;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  return (reason: ProcessStopReason): void => {
+    // 内部エラーでは SIGTERM と違って外部からの強制終了を当てにできない。
+    if ((reason === "uncaughtException" || reason === "backgroundTaskFailed") && !deadline) {
+      process.exitCode = 1;
+      deadline = setTimeout(() => {
+        logger.error("Shutdown timed out");
+        process.exit(1);
+      }, 30_000);
+      deadline.unref();
+    }
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info("Shutting down", { reason });
+    abortController.abort();
+    void Promise.allSettled(backgroundTasks)
+      .then(async () => {
+        await cleanup(reason);
+        logger.info("Shutdown complete");
+        process.exit();
+      })
+      .catch((error: unknown) => {
+        logger.error("Shutdown failed", { error });
+        process.exit(1);
+      });
+  };
+}
+
+if (import.meta.main)
+  bootstrap().catch((error: unknown) => {
+    logger.error("ratatoskr failed to start", { error });
+    // exitCode だけでは、監視のタイマーや起動途中の Discord の接続が残ってプロセスが終わらない。
+    // ここに来るのは停止処理を登録する前の失敗だけなので、待つべき配信は無い。
+    process.exit(1);
+  });
