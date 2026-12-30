@@ -621,14 +621,10 @@ describe("遅れて届いた送信の結果", () => {
 async function withRoute(
   run: (context: TestContext, routeId: number, targetId: number) => Promise<void>,
 ): Promise<void> {
-  const context = createTestContext();
-  try {
-    const targetId = addTarget(context, { handle: "example" });
-    const { route } = context.routes.add({ targetId, guildId: "g", channelId: "c" });
-    await run(context, route.id, targetId);
-  } finally {
-    context.db.close();
-  }
+  using context = createTestContext();
+  const targetId = addTarget(context, { handle: "example" });
+  const { route } = context.routes.add({ targetId, guildId: "g", channelId: "c" });
+  await run(context, route.id, targetId);
 }
 
 function enqueue(

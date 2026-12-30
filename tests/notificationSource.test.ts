@@ -135,68 +135,64 @@ describe("通知を起こした監視対象の決定", () => {
 
 describe("表示名が重なる監視対象の Web Push", () => {
   test("投稿者を確認できた監視対象の投稿先にだけ送り、監視を止めた対象と確認できない通知は送らない", async () => {
-    const context = createTestContext();
-    try {
-      const receiverId = addReceiver(context);
-      const active = addTarget(context, { userId: "1", handle: "alpha", displayName: "同名" });
-      const stopped = addTarget(context, { userId: "2", handle: "bravo", displayName: "同名" });
-      context.routes.add({ targetId: active, guildId: "g", channelId: "c" });
-      context.targets.setEnabled(stopped, false);
-      const originalId = recentPostId();
-      const [byActive, byStopped, unknown] = [1_000, 2_000, 3_000].map(recentPostId) as [
-        string,
-        string,
-        string,
-      ];
-      const sender = createRecordingSender();
-      const pipeline = new WebPushPipeline({
-        notifications: context.notifications,
-        targets: context.targets,
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
-        classifyPost: async (postId) => {
-          if (postId === unknown) throw new Error("lookup failed");
-          return {
-            kinds: ["posts"],
-            mediaTypes: [],
-            authorUserId: postId === byActive ? "1" : "2",
-          };
-        },
-      });
+    using context = createTestContext();
+    const receiverId = addReceiver(context);
+    const active = addTarget(context, { userId: "1", handle: "alpha", displayName: "同名" });
+    const stopped = addTarget(context, { userId: "2", handle: "bravo", displayName: "同名" });
+    context.routes.add({ targetId: active, guildId: "g", channelId: "c" });
+    context.targets.setEnabled(stopped, false);
+    const originalId = recentPostId();
+    const [byActive, byStopped, unknown] = [1_000, 2_000, 3_000].map(recentPostId) as [
+      string,
+      string,
+      string,
+    ];
+    const sender = createRecordingSender();
+    const pipeline = new WebPushPipeline({
+      notifications: context.notifications,
+      targets: context.targets,
+      delivery: new DeliveryService(context.routes, context.deliveries, sender),
+      classifyPost: async (postId) => {
+        if (postId === unknown) throw new Error("lookup failed");
+        return {
+          kinds: ["posts"],
+          mediaTypes: [],
+          authorUserId: postId === byActive ? "1" : "2",
+        };
+      },
+    });
 
-      for (const repostId of [byStopped, unknown, byActive]) {
-        expect(
-          await pipeline.process({
-            receiverId,
-            keys: RFC_8291_KEYS,
-            notification: {
-              rawText: "{}",
-              channelId: "channel",
-              version: "1",
-              headers: { encoding: "aes128gcm" },
-              data: await encryptAes128Gcm(
-                JSON.stringify({
-                  title: "同名",
-                  data: { uri: `/original/status/${originalId}`, tag: `tweet-${repostId}` },
-                }),
-                RFC_8291_KEYS,
-              ),
-            },
-          }),
-        ).toBe(100);
-      }
-
-      expect(sender.sent).toEqual([`c:https://x.com/original/status/${originalId}`]);
-      expect(context.deliveries.listQueueByPostIds([byActive])).toMatchObject([
-        { state: "sent", kindsJson: '["reposts"]' },
-      ]);
-      expect(context.notifications.listRecent(10).map((entry) => entry.targetHandle)).toEqual([
-        "alpha",
-        null,
-        null,
-      ]);
-    } finally {
-      context.db.close();
+    for (const repostId of [byStopped, unknown, byActive]) {
+      expect(
+        await pipeline.process({
+          receiverId,
+          keys: RFC_8291_KEYS,
+          notification: {
+            rawText: "{}",
+            channelId: "channel",
+            version: "1",
+            headers: { encoding: "aes128gcm" },
+            data: await encryptAes128Gcm(
+              JSON.stringify({
+                title: "同名",
+                data: { uri: `/original/status/${originalId}`, tag: `tweet-${repostId}` },
+              }),
+              RFC_8291_KEYS,
+            ),
+          },
+        }),
+      ).toBe(100);
     }
+
+    expect(sender.sent).toEqual([`c:https://x.com/original/status/${originalId}`]);
+    expect(context.deliveries.listQueueByPostIds([byActive])).toMatchObject([
+      { state: "sent", kindsJson: '["reposts"]' },
+    ]);
+    expect(context.notifications.listRecent(10).map((entry) => entry.targetHandle)).toEqual([
+      "alpha",
+      null,
+      null,
+    ]);
   });
 });
 

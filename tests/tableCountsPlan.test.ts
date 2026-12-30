@@ -17,32 +17,27 @@ const LARGE_TABLES = [
 ];
 
 test("行数の多い表は、表本体ではなく索引をたどって数える", () => {
-  const context = createTestContext();
-  try {
-    const issued = recordSql(context.db, () => context.maintenance.tableCounts());
+  using context = createTestContext();
+  const issued = recordSql(context.db, () => context.maintenance.tableCounts());
 
-    for (const table of LARGE_TABLES) {
-      const sqls = issued.filter(
-        (candidate) =>
-          /count\(\*\)/i.test(candidate) && new RegExp(`\\b${table}\\b`).test(candidate),
+  for (const table of LARGE_TABLES) {
+    const sqls = issued.filter(
+      (candidate) => /count\(\*\)/i.test(candidate) && new RegExp(`\\b${table}\\b`).test(candidate),
+    );
+    expect({ table, counted: sqls.length > 0 }).toEqual({ table, counted: true });
+    for (const sql of sqls) {
+      // 計画の全文は固定しない。SQLite の実行計画の表示は版によって変わりうる。
+      // 副問い合わせだけが索引を使い、外側で表本体をたどる形も防ぐため、その表に触れる行をすべて見る
+      const touching = queryPlan(context.db, sql).filter((detail) =>
+        new RegExp(`\\b${table}\\b`).test(detail),
       );
-      expect({ table, counted: sqls.length > 0 }).toEqual({ table, counted: true });
-      for (const sql of sqls) {
-        // 計画の全文は固定しない。SQLite の実行計画の表示は版によって変わりうる。
-        // 副問い合わせだけが索引を使い、外側で表本体をたどる形も防ぐため、その表に触れる行をすべて見る
-        const touching = queryPlan(context.db, sql).filter((detail) =>
-          new RegExp(`\\b${table}\\b`).test(detail),
-        );
-        expect({ table, touched: touching.length > 0 }).toEqual({ table, touched: true });
-        for (const detail of touching) {
-          expect({ table, detail }).toEqual({
-            table,
-            detail: expect.stringContaining("USING COVERING INDEX"),
-          });
-        }
+      expect({ table, touched: touching.length > 0 }).toEqual({ table, touched: true });
+      for (const detail of touching) {
+        expect({ table, detail }).toEqual({
+          table,
+          detail: expect.stringContaining("USING COVERING INDEX"),
+        });
       }
     }
-  } finally {
-    context.db.close();
   }
 });

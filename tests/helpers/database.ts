@@ -29,9 +29,12 @@ export interface TestContext {
   guildSettings: GuildSettingsRepository;
 }
 
-export function createTestContext(db: Database = openDatabase(":memory:")): TestContext {
+export function createTestContext(
+  db: Database = openDatabase(":memory:"),
+): TestContext & Disposable {
   return {
     db,
+    [Symbol.dispose]: () => db.close(),
     receivers: new ReceiverRepository(db, "default-bearer"),
     targets: new TargetRepository(db),
     routes: new RouteRepository(db),

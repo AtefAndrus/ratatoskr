@@ -107,118 +107,103 @@ function lookupResult(
   };
 }
 
+const lookupClient = (postId: string) => ({
+  fetchTweetResult: async () =>
+    lookupResult({ types: ["original"], mediaTypes: ["photo"] }, postId),
+});
+
 describe("追加取得の共有キャッシュ", () => {
   test("メディアが読めなかった結果も受信アカウントをまたいで再利用する", async () => {
-    const context = createTestContext();
-    try {
-      const receiverA = addReceiver(context, "receiver-a");
-      const receiverB = addReceiver(context, "receiver-b");
-      let fetches = 0;
-      const client = {
-        async fetchTweetResult(): Promise<InternalTweetLookupResult> {
-          fetches += 1;
-          return lookupResult({ types: ["quote"], mediaTypes: null });
-        },
-      };
-      const cache = new PostLookupCache(context.exchanges);
+    using context = createTestContext();
+    const receiverA = addReceiver(context, "receiver-a");
+    const receiverB = addReceiver(context, "receiver-b");
+    let fetches = 0;
+    const client = {
+      async fetchTweetResult(): Promise<InternalTweetLookupResult> {
+        fetches += 1;
+        return lookupResult({ types: ["quote"], mediaTypes: null });
+      },
+    };
+    const cache = new PostLookupCache(context.exchanges);
 
-      // 受信アカウントが違っても、同じ投稿なら取得は 1 回。
-      expect(await cache.get(receiverA, client, "100")).toEqual({
-        kinds: ["quotes"],
-        mediaTypes: null,
-        authorUserId: "42",
-      });
-      expect(await cache.get(receiverB, client, "100")).toEqual({
-        kinds: ["quotes"],
-        mediaTypes: null,
-        authorUserId: "42",
-      });
-      expect(fetches).toBe(1);
-    } finally {
-      context.db.close();
-    }
+    // 受信アカウントが違っても、同じ投稿なら取得は 1 回。
+    expect(await cache.get(receiverA, client, "100")).toEqual({
+      kinds: ["quotes"],
+      mediaTypes: null,
+      authorUserId: "42",
+    });
+    expect(await cache.get(receiverB, client, "100")).toEqual({
+      kinds: ["quotes"],
+      mediaTypes: null,
+      authorUserId: "42",
+    });
+    expect(fetches).toBe(1);
   });
 
   test("取得そのものが失敗した投稿は残さず、次の通知で引き直す", async () => {
-    const context = createTestContext();
-    try {
-      const receiverId = addReceiver(context);
-      let fetches = 0;
-      const client = {
-        async fetchTweetResult(): Promise<InternalTweetLookupResult> {
-          fetches += 1;
-          return fetches === 1
-            ? lookupResult(null)
-            : lookupResult({ types: ["original"], mediaTypes: ["photo"] });
-        },
-      };
-      const cache = new PostLookupCache(context.exchanges);
+    using context = createTestContext();
+    const receiverId = addReceiver(context);
+    let fetches = 0;
+    const client = {
+      async fetchTweetResult(): Promise<InternalTweetLookupResult> {
+        fetches += 1;
+        return fetches === 1
+          ? lookupResult(null)
+          : lookupResult({ types: ["original"], mediaTypes: ["photo"] });
+      },
+    };
+    const cache = new PostLookupCache(context.exchanges);
 
-      await expect(cache.get(receiverId, client, "100")).rejects.toThrow("投稿がありません");
-      expect(await cache.get(receiverId, client, "100")).toEqual({
-        kinds: ["posts"],
-        mediaTypes: ["photo"],
-        authorUserId: "42",
-      });
-      expect(fetches).toBe(2);
-    } finally {
-      context.db.close();
-    }
+    await expect(cache.get(receiverId, client, "100")).rejects.toThrow("投稿がありません");
+    expect(await cache.get(receiverId, client, "100")).toEqual({
+      kinds: ["posts"],
+      mediaTypes: ["photo"],
+      authorUserId: "42",
+    });
+    expect(fetches).toBe(2);
   });
 
   test("引いた ID と違う投稿が返ったら残さず、別の受信アカウントで引き直す", async () => {
-    const context = createTestContext();
-    try {
-      const cache = new PostLookupCache(context.exchanges);
-      const client = (postId: string) => ({
-        fetchTweetResult: async () =>
-          lookupResult({ types: ["original"], mediaTypes: ["photo"] }, postId),
-      });
+    using context = createTestContext();
+    const cache = new PostLookupCache(context.exchanges);
 
-      await expect(cache.get(addReceiver(context, "a"), client("999"), "100")).rejects.toThrow(
-        "違う ID の投稿",
-      );
-      expect(await cache.get(addReceiver(context, "b"), client("100"), "100")).toMatchObject({
-        authorUserId: "42",
-      });
-      expect(context.exchanges.listRecent(10).map((entry) => entry.error)).toEqual([
-        null,
-        "引いた投稿と違う ID の投稿が返りました: 999",
-      ]);
-    } finally {
-      context.db.close();
-    }
+    await expect(cache.get(addReceiver(context, "a"), lookupClient("999"), "100")).rejects.toThrow(
+      "違う ID の投稿",
+    );
+    expect(await cache.get(addReceiver(context, "b"), lookupClient("100"), "100")).toMatchObject({
+      authorUserId: "42",
+    });
+    expect(context.exchanges.listRecent(10).map((entry) => entry.error)).toEqual([
+      null,
+      "引いた投稿と違う ID の投稿が返りました: 999",
+    ]);
   });
 
   test("ほかの受信アカウントの取得を待って失敗したら、自分で引き直す", async () => {
-    const context = createTestContext();
-    try {
-      const cache = new PostLookupCache(context.exchanges);
-      const calls: string[] = [];
-      const client = (name: string, succeeds: boolean) => ({
-        async fetchTweetResult(): Promise<InternalTweetLookupResult> {
-          calls.push(name);
-          return lookupResult(succeeds ? { types: ["original"], mediaTypes: [] } : null);
-        },
-      });
+    using context = createTestContext();
+    const cache = new PostLookupCache(context.exchanges);
+    const calls: string[] = [];
+    const client = (name: string, succeeds: boolean) => ({
+      async fetchTweetResult(): Promise<InternalTweetLookupResult> {
+        calls.push(name);
+        return lookupResult(succeeds ? { types: ["original"], mediaTypes: [] } : null);
+      },
+    });
 
-      const results = await Promise.allSettled([
-        cache.get(addReceiver(context, "a"), client("a", false), "100"),
-        cache.get(addReceiver(context, "b"), client("b", false), "100"),
-        cache.get(addReceiver(context, "c"), client("c", true), "100"),
-        cache.get(addReceiver(context, "d"), client("d", true), "100"),
-      ]);
+    const results = await Promise.allSettled([
+      cache.get(addReceiver(context, "a"), client("a", false), "100"),
+      cache.get(addReceiver(context, "b"), client("b", false), "100"),
+      cache.get(addReceiver(context, "c"), client("c", true), "100"),
+      cache.get(addReceiver(context, "d"), client("d", true), "100"),
+    ]);
 
-      expect(results.map((result) => result.status)).toEqual([
-        "rejected",
-        "rejected",
-        "fulfilled",
-        "fulfilled",
-      ]);
-      expect(calls).toEqual(["a", "b", "c"]);
-    } finally {
-      context.db.close();
-    }
+    expect(results.map((result) => result.status)).toEqual([
+      "rejected",
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+    ]);
+    expect(calls).toEqual(["a", "b", "c"]);
   });
 });
 
@@ -356,205 +341,185 @@ describe("生 JSON からのメディア種別の読み取り", () => {
 
 describe("経路のメディア設定", () => {
   test("既定はすべてで、省略した再登録は既存の設定を変えない", () => {
-    const context = createTestContext();
-    try {
-      const target = addTarget(context, { handle: "example" });
-      const first = context.routes.add({ targetId: target, guildId: "g", channelId: "c" });
-      expect(first.route.mediaFilter).toBe("all");
+    using context = createTestContext();
+    const target = addTarget(context, { handle: "example" });
+    const first = context.routes.add({ targetId: target, guildId: "g", channelId: "c" });
+    expect(first.route.mediaFilter).toBe("all");
 
-      const second = context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "c",
-        mediaFilter: "photo",
-      });
-      expect(second.route.mediaFilter).toBe("photo");
+    const second = context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "c",
+      mediaFilter: "photo",
+    });
+    expect(second.route.mediaFilter).toBe("photo");
 
-      const third = context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "c",
-        kinds: { replies: false },
-      });
-      expect(third.route.mediaFilter).toBe("photo");
-      expect(third.route.kinds.replies).toBe(false);
-    } finally {
-      context.db.close();
-    }
+    const third = context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "c",
+      kinds: { replies: false },
+    });
+    expect(third.route.mediaFilter).toBe("photo");
+    expect(third.route.kinds.replies).toBe(false);
   });
 });
 
 describe("メディアによる配信の絞り込み", () => {
   test("画像付きのみの経路には画像なしの投稿を送らない", async () => {
-    const context = createTestContext();
-    try {
-      const target = addTarget(context, { handle: "example" });
-      context.routes.add({ targetId: target, guildId: "g", channelId: "all" });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo",
-        mediaFilter: "photo",
-      });
-      const sender = createRecordingSender();
-      const service = new DeliveryService(context.routes, context.deliveries, sender);
-      const base = {
-        source: "internal_graphql" as const,
-        targetId: target,
-        kinds: ["posts"] as const,
-      };
+    using context = createTestContext();
+    const target = addTarget(context, { handle: "example" });
+    context.routes.add({ targetId: target, guildId: "g", channelId: "all" });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo",
+      mediaFilter: "photo",
+    });
+    const sender = createRecordingSender();
+    const service = new DeliveryService(context.routes, context.deliveries, sender);
+    const base = {
+      source: "internal_graphql" as const,
+      targetId: target,
+      kinds: ["posts"] as const,
+    };
 
-      expect(
-        await service.deliver({
-          ...base,
-          sourceRecordId: 1,
-          postId: "1",
-          postUrl: "text-only",
-          mediaTypes: [],
-        }),
-      ).toMatchObject({ queued: 1, filtered: 1 });
-      expect(
-        await service.deliver({
-          ...base,
-          sourceRecordId: 2,
-          postId: "2",
-          postUrl: "with-photo",
-          mediaTypes: ["photo"],
-        }),
-      ).toMatchObject({ queued: 2, filtered: 0 });
-      expect(
-        await service.deliver({
-          ...base,
-          sourceRecordId: 3,
-          postId: "3",
-          postUrl: "unknown",
-          mediaTypes: null,
-        }),
-      ).toMatchObject({ queued: 1, filtered: 1 });
+    expect(
+      await service.deliver({
+        ...base,
+        sourceRecordId: 1,
+        postId: "1",
+        postUrl: "text-only",
+        mediaTypes: [],
+      }),
+    ).toMatchObject({ queued: 1, filtered: 1 });
+    expect(
+      await service.deliver({
+        ...base,
+        sourceRecordId: 2,
+        postId: "2",
+        postUrl: "with-photo",
+        mediaTypes: ["photo"],
+      }),
+    ).toMatchObject({ queued: 2, filtered: 0 });
+    expect(
+      await service.deliver({
+        ...base,
+        sourceRecordId: 3,
+        postId: "3",
+        postUrl: "unknown",
+        mediaTypes: null,
+      }),
+    ).toMatchObject({ queued: 1, filtered: 1 });
 
-      expect(sender.sent).toEqual([
-        "all:text-only",
-        "all:with-photo",
-        "photo:with-photo",
-        "all:unknown",
-      ]);
-    } finally {
-      context.db.close();
-    }
+    expect(sender.sent).toEqual([
+      "all:text-only",
+      "all:with-photo",
+      "photo:with-photo",
+      "all:unknown",
+    ]);
   });
 
   test("メディアの解決は、経路の設定が必要とするときだけ走る", async () => {
-    const context = createTestContext();
-    try {
-      const target = addTarget(context, { handle: "example" });
-      const sender = createRecordingSender();
-      const service = new DeliveryService(context.routes, context.deliveries, sender);
-      let resolutions = 0;
-      const resolve = async (): Promise<readonly string[]> => {
-        resolutions += 1;
-        return ["photo"];
-      };
-      const base = {
-        source: "internal_graphql" as const,
-        targetId: target,
-        kinds: ["posts"] as const,
-        mediaTypes: resolve,
-      };
+    using context = createTestContext();
+    const target = addTarget(context, { handle: "example" });
+    const sender = createRecordingSender();
+    const service = new DeliveryService(context.routes, context.deliveries, sender);
+    let resolutions = 0;
+    const resolve = async (): Promise<readonly string[]> => {
+      resolutions += 1;
+      return ["photo"];
+    };
+    const base = {
+      source: "internal_graphql" as const,
+      targetId: target,
+      kinds: ["posts"] as const,
+      mediaTypes: resolve,
+    };
 
-      context.routes.add({ targetId: target, guildId: "g", channelId: "all" });
-      expect(
-        await service.deliver({ ...base, sourceRecordId: 1, postId: "1", postUrl: "a" }),
-      ).toMatchObject({ queued: 1 });
-      expect(resolutions).toBe(0);
+    context.routes.add({ targetId: target, guildId: "g", channelId: "all" });
+    expect(
+      await service.deliver({ ...base, sourceRecordId: 1, postId: "1", postUrl: "a" }),
+    ).toMatchObject({ queued: 1 });
+    expect(resolutions).toBe(0);
 
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo",
-        mediaFilter: "photo",
-      });
-      expect(
-        await service.deliver({ ...base, sourceRecordId: 2, postId: "2", postUrl: "b" }),
-      ).toMatchObject({ queued: 2 });
-      // 経路が 2 つあっても、解決は投稿ごとに 1 回で済む。
-      await service.waitForIdle();
-      expect(resolutions).toBe(1);
-    } finally {
-      context.db.close();
-    }
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo",
+      mediaFilter: "photo",
+    });
+    expect(
+      await service.deliver({ ...base, sourceRecordId: 2, postId: "2", postUrl: "b" }),
+    ).toMatchObject({ queued: 2 });
+    // 経路が 2 つあっても、解決は投稿ごとに 1 回で済む。
+    await service.waitForIdle();
+    expect(resolutions).toBe(1);
   });
 
   test("種別で落ちる経路のためにメディアを引かない", async () => {
-    const context = createTestContext();
-    try {
-      const target = addTarget(context, { handle: "example" });
-      const sender = createRecordingSender();
-      const service = new DeliveryService(context.routes, context.deliveries, sender);
-      let resolutions = 0;
-      const resolve = async (): Promise<readonly string[]> => {
-        resolutions += 1;
-        return ["photo"];
-      };
+    using context = createTestContext();
+    const target = addTarget(context, { handle: "example" });
+    const sender = createRecordingSender();
+    const service = new DeliveryService(context.routes, context.deliveries, sender);
+    let resolutions = 0;
+    const resolve = async (): Promise<readonly string[]> => {
+      resolutions += 1;
+      return ["photo"];
+    };
 
-      // 画像付きのみだがリポストを拒否する経路と、すべて送るがリポストを許す経路。
-      context.routes.add({
+    // 画像付きのみだがリポストを拒否する経路と、すべて送るがリポストを許す経路。
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo-no-reposts",
+      kinds: { reposts: false },
+      mediaFilter: "photo",
+    });
+    context.routes.add({ targetId: target, guildId: "g", channelId: "all-reposts" });
+
+    expect(
+      await service.deliver({
+        source: "webpush",
+        sourceRecordId: 1,
         targetId: target,
-        guildId: "g",
-        channelId: "photo-no-reposts",
-        kinds: { reposts: false },
-        mediaFilter: "photo",
-      });
-      context.routes.add({ targetId: target, guildId: "g", channelId: "all-reposts" });
-
-      expect(
-        await service.deliver({
-          source: "webpush",
-          sourceRecordId: 1,
-          targetId: target,
-          postId: "1",
-          postUrl: "repost",
-          kinds: ["reposts"],
-          mediaTypes: resolve,
-        }),
-      ).toMatchObject({ queued: 1, filtered: 1 });
-      expect(resolutions).toBe(0);
-      expect(sender.sent).toEqual(["all-reposts:repost"]);
-    } finally {
-      context.db.close();
-    }
+        postId: "1",
+        postUrl: "repost",
+        kinds: ["reposts"],
+        mediaTypes: resolve,
+      }),
+    ).toMatchObject({ queued: 1, filtered: 1 });
+    expect(resolutions).toBe(0);
+    expect(sender.sent).toEqual(["all-reposts:repost"]);
   });
 
   test("解決に失敗した投稿は画像付きのみの経路へ送らず、すべての経路へは送る", async () => {
-    const context = createTestContext();
-    try {
-      const target = addTarget(context, { handle: "example" });
-      context.routes.add({ targetId: target, guildId: "g", channelId: "all" });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo",
-        mediaFilter: "photo",
-      });
-      const sender = createRecordingSender();
-      const service = new DeliveryService(context.routes, context.deliveries, sender);
+    using context = createTestContext();
+    const target = addTarget(context, { handle: "example" });
+    context.routes.add({ targetId: target, guildId: "g", channelId: "all" });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo",
+      mediaFilter: "photo",
+    });
+    const sender = createRecordingSender();
+    const service = new DeliveryService(context.routes, context.deliveries, sender);
 
-      expect(
-        await service.deliver({
-          source: "webpush",
-          sourceRecordId: 1,
-          targetId: target,
-          postId: "1",
-          postUrl: "unresolved",
-          kinds: ["posts"],
-          mediaTypes: async () => {
-            throw new Error("lookup failed");
-          },
-        }),
-      ).toMatchObject({ queued: 1, filtered: 1 });
-      expect(sender.sent).toEqual(["all:unresolved"]);
-    } finally {
-      context.db.close();
-    }
+    expect(
+      await service.deliver({
+        source: "webpush",
+        sourceRecordId: 1,
+        targetId: target,
+        postId: "1",
+        postUrl: "unresolved",
+        kinds: ["posts"],
+        mediaTypes: async () => {
+          throw new Error("lookup failed");
+        },
+      }),
+    ).toMatchObject({ queued: 1, filtered: 1 });
+    expect(sender.sent).toEqual(["all:unresolved"]);
   });
 });
 
@@ -587,268 +552,244 @@ async function notify(input: {
 
 describe("Web Push 経路のメディア判定", () => {
   test("画像付きのみの経路があるとき、リポストも元投稿を引いて判定する", async () => {
-    const context = createTestContext();
-    try {
-      const receiverId = addReceiver(context);
-      const target = addTarget(context, { handle: "example", displayName: "サンプル" });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo",
-        mediaFilter: "photo",
-      });
-      // 元投稿の種別でリポストを上書きすると、この経路へ届いてしまう。
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo-no-reposts",
-        kinds: { reposts: false },
-        mediaFilter: "photo",
-      });
-      const sender = createRecordingSender();
-      const lookups: string[] = [];
-      const pipeline = new WebPushPipeline({
-        notifications: context.notifications,
-        targets: context.targets,
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
-        classifyPost: async (postId) => {
-          lookups.push(postId);
-          // 引くのは元投稿なので、返る種別は元投稿のもの。リポストの種別を上書きしてはならない。
-          return { kinds: ["posts"], mediaTypes: ["photo"], authorUserId: null };
-        },
-      });
+    using context = createTestContext();
+    const receiverId = addReceiver(context);
+    const target = addTarget(context, { handle: "example", displayName: "サンプル" });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo",
+      mediaFilter: "photo",
+    });
+    // 元投稿の種別でリポストを上書きすると、この経路へ届いてしまう。
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo-no-reposts",
+      kinds: { reposts: false },
+      mediaFilter: "photo",
+    });
+    const sender = createRecordingSender();
+    const lookups: string[] = [];
+    const pipeline = new WebPushPipeline({
+      notifications: context.notifications,
+      targets: context.targets,
+      delivery: new DeliveryService(context.routes, context.deliveries, sender),
+      classifyPost: async (postId) => {
+        lookups.push(postId);
+        // 引くのは元投稿なので、返る種別は元投稿のもの。リポストの種別を上書きしてはならない。
+        return { kinds: ["posts"], mediaTypes: ["photo"], authorUserId: null };
+      },
+    });
 
-      // リポストの通知は元投稿の URI を運び、tag にリポスト自身の ID が入る。
-      const originalId = recentPostId();
-      const repostId = recentPostId(1_000);
-      expect(
-        await notify({
-          pipeline,
-          receiverId,
-          uri: `https://x.com/original_author/status/${originalId}`,
-          title: "サンプル",
-          tag: `tweet-${repostId}`,
-        }),
-      ).toBe(100);
+    // リポストの通知は元投稿の URI を運び、tag にリポスト自身の ID が入る。
+    const originalId = recentPostId();
+    const repostId = recentPostId(1_000);
+    expect(
+      await notify({
+        pipeline,
+        receiverId,
+        uri: `https://x.com/original_author/status/${originalId}`,
+        title: "サンプル",
+        tag: `tweet-${repostId}`,
+      }),
+    ).toBe(100);
 
-      // 引くのは元投稿。重複排除に使う ID はリポスト自身。
-      expect(lookups).toEqual([originalId]);
-      // リポストを拒否する経路へは届かない。種別はリポストのまま扱われている。
-      expect(sender.sent).toEqual([`photo:https://x.com/original_author/status/${originalId}`]);
-      expect(context.deliveries.queueState(1, repostId)).toBe("sent");
-      expect(
-        (
-          context.db
-            .query("SELECT kinds_json AS kindsJson FROM delivery_queue WHERE post_id = $postId")
-            .get({ postId: repostId }) as { kindsJson: string }
-        ).kindsJson,
-      ).toBe('["reposts"]');
-    } finally {
-      context.db.close();
-    }
+    // 引くのは元投稿。重複排除に使う ID はリポスト自身。
+    expect(lookups).toEqual([originalId]);
+    // リポストを拒否する経路へは届かない。種別はリポストのまま扱われている。
+    expect(sender.sent).toEqual([`photo:https://x.com/original_author/status/${originalId}`]);
+    expect(context.deliveries.queueState(1, repostId)).toBe("sent");
+    expect(
+      (
+        context.db
+          .query("SELECT kinds_json AS kindsJson FROM delivery_queue WHERE post_id = $postId")
+          .get({ postId: repostId }) as { kindsJson: string }
+      ).kindsJson,
+    ).toBe('["reposts"]');
   });
 
   test("画像が無いリポストは画像付きのみの経路へ送らない", async () => {
-    const context = createTestContext();
-    try {
-      const receiverId = addReceiver(context);
-      const target = addTarget(context, { handle: "example", displayName: "サンプル" });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo",
-        mediaFilter: "photo",
-      });
-      const sender = createRecordingSender();
-      const pipeline = new WebPushPipeline({
-        notifications: context.notifications,
-        targets: context.targets,
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
-        classifyPost: async () => ({ kinds: ["reposts"], mediaTypes: [], authorUserId: null }),
-      });
+    using context = createTestContext();
+    const receiverId = addReceiver(context);
+    const target = addTarget(context, { handle: "example", displayName: "サンプル" });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo",
+      mediaFilter: "photo",
+    });
+    const sender = createRecordingSender();
+    const pipeline = new WebPushPipeline({
+      notifications: context.notifications,
+      targets: context.targets,
+      delivery: new DeliveryService(context.routes, context.deliveries, sender),
+      classifyPost: async () => ({ kinds: ["reposts"], mediaTypes: [], authorUserId: null }),
+    });
 
-      const originalId = recentPostId();
-      const repostId = recentPostId(1_000);
-      await notify({
-        pipeline,
-        receiverId,
-        uri: `https://x.com/original_author/status/${originalId}`,
-        title: "サンプル",
-        tag: `tweet-${repostId}`,
-      });
-      expect(sender.sent).toEqual([]);
-    } finally {
-      context.db.close();
-    }
+    const originalId = recentPostId();
+    const repostId = recentPostId(1_000);
+    await notify({
+      pipeline,
+      receiverId,
+      uri: `https://x.com/original_author/status/${originalId}`,
+      title: "サンプル",
+      tag: `tweet-${repostId}`,
+    });
+    expect(sender.sent).toEqual([]);
   });
 
   test("すべてを送る経路しかなければ、リポストで投稿を引かない", async () => {
-    const context = createTestContext();
-    try {
-      const receiverId = addReceiver(context);
-      const target = addTarget(context, { handle: "example", displayName: "サンプル" });
-      context.routes.add({ targetId: target, guildId: "g", channelId: "all" });
-      const sender = createRecordingSender();
-      const lookups: string[] = [];
-      const pipeline = new WebPushPipeline({
-        notifications: context.notifications,
-        targets: context.targets,
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
-        classifyPost: async (postId) => {
-          lookups.push(postId);
-          return { kinds: ["reposts"], mediaTypes: ["photo"], authorUserId: null };
-        },
-      });
+    using context = createTestContext();
+    const receiverId = addReceiver(context);
+    const target = addTarget(context, { handle: "example", displayName: "サンプル" });
+    context.routes.add({ targetId: target, guildId: "g", channelId: "all" });
+    const sender = createRecordingSender();
+    const lookups: string[] = [];
+    const pipeline = new WebPushPipeline({
+      notifications: context.notifications,
+      targets: context.targets,
+      delivery: new DeliveryService(context.routes, context.deliveries, sender),
+      classifyPost: async (postId) => {
+        lookups.push(postId);
+        return { kinds: ["reposts"], mediaTypes: ["photo"], authorUserId: null };
+      },
+    });
 
-      const originalId = recentPostId();
-      const repostId = recentPostId(1_000);
-      await notify({
-        pipeline,
-        receiverId,
-        uri: `https://x.com/original_author/status/${originalId}`,
-        title: "サンプル",
-        tag: `tweet-${repostId}`,
-      });
-      expect(lookups).toEqual([]);
-      expect(sender.sent).toEqual([`all:https://x.com/original_author/status/${originalId}`]);
-    } finally {
-      context.db.close();
-    }
+    const originalId = recentPostId();
+    const repostId = recentPostId(1_000);
+    await notify({
+      pipeline,
+      receiverId,
+      uri: `https://x.com/original_author/status/${originalId}`,
+      title: "サンプル",
+      tag: `tweet-${repostId}`,
+    });
+    expect(lookups).toEqual([]);
+    expect(sender.sent).toEqual([`all:https://x.com/original_author/status/${originalId}`]);
   });
 
   test("種別とメディアの両方が要るときも、投稿を引くのは 1 回で済む", async () => {
-    const context = createTestContext();
-    try {
-      const receiverId = addReceiver(context);
-      const target = addTarget(context, { handle: "example", displayName: "サンプル" });
-      // 通常投稿と引用の扱いが違うので種別の解決が要り、画像付きのみなのでメディアの解決も要る。
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo-no-quotes",
-        kinds: { quotes: false },
-        mediaFilter: "photo",
-      });
-      const sender = createRecordingSender();
-      let lookups = 0;
-      const pipeline = new WebPushPipeline({
-        notifications: context.notifications,
-        targets: context.targets,
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
-        classifyPost: async () => {
-          lookups += 1;
-          return { kinds: ["posts"], mediaTypes: ["photo"], authorUserId: null };
-        },
-      });
+    using context = createTestContext();
+    const receiverId = addReceiver(context);
+    const target = addTarget(context, { handle: "example", displayName: "サンプル" });
+    // 通常投稿と引用の扱いが違うので種別の解決が要り、画像付きのみなのでメディアの解決も要る。
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo-no-quotes",
+      kinds: { quotes: false },
+      mediaFilter: "photo",
+    });
+    const sender = createRecordingSender();
+    let lookups = 0;
+    const pipeline = new WebPushPipeline({
+      notifications: context.notifications,
+      targets: context.targets,
+      delivery: new DeliveryService(context.routes, context.deliveries, sender),
+      classifyPost: async () => {
+        lookups += 1;
+        return { kinds: ["posts"], mediaTypes: ["photo"], authorUserId: null };
+      },
+    });
 
-      const originalId = recentPostId();
-      await notify({
-        pipeline,
-        receiverId,
-        uri: `https://x.com/example/status/${originalId}`,
-        title: "サンプル",
-      });
-      expect(lookups).toBe(1);
-      expect(sender.sent).toEqual([`photo-no-quotes:https://x.com/example/status/${originalId}`]);
-    } finally {
-      context.db.close();
-    }
+    const originalId = recentPostId();
+    await notify({
+      pipeline,
+      receiverId,
+      uri: `https://x.com/example/status/${originalId}`,
+      title: "サンプル",
+    });
+    expect(lookups).toBe(1);
+    expect(sender.sent).toEqual([`photo-no-quotes:https://x.com/example/status/${originalId}`]);
   });
 
   test("取得が失敗しても 1 回しか引かず、種別は送る側へ倒してメディアは送らない側へ倒す", async () => {
-    const context = createTestContext();
-    try {
-      const receiverId = addReceiver(context);
-      const target = addTarget(context, { handle: "example", displayName: "サンプル" });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo-no-quotes",
-        kinds: { quotes: false },
-        mediaFilter: "photo",
-      });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "all-no-quotes",
-        kinds: { quotes: false },
-      });
-      const sender = createRecordingSender();
-      let lookups = 0;
-      const pipeline = new WebPushPipeline({
-        notifications: context.notifications,
-        targets: context.targets,
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
-        classifyPost: async () => {
-          lookups += 1;
-          throw new Error("lookup failed");
-        },
-      });
+    using context = createTestContext();
+    const receiverId = addReceiver(context);
+    const target = addTarget(context, { handle: "example", displayName: "サンプル" });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo-no-quotes",
+      kinds: { quotes: false },
+      mediaFilter: "photo",
+    });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "all-no-quotes",
+      kinds: { quotes: false },
+    });
+    const sender = createRecordingSender();
+    let lookups = 0;
+    const pipeline = new WebPushPipeline({
+      notifications: context.notifications,
+      targets: context.targets,
+      delivery: new DeliveryService(context.routes, context.deliveries, sender),
+      classifyPost: async () => {
+        lookups += 1;
+        throw new Error("lookup failed");
+      },
+    });
 
-      const originalId = recentPostId();
-      await notify({
-        pipeline,
-        receiverId,
-        uri: `https://x.com/example/status/${originalId}`,
-        title: "サンプル",
-      });
-      // 両軸が同じ取得を共有するので、失敗しても 2 回目は走らない。
-      expect(lookups).toBe(1);
-      // 種別は通常投稿か引用のどちらかとみなして送り、メディアは判定不能なので送らない。
-      expect(sender.sent).toEqual([`all-no-quotes:https://x.com/example/status/${originalId}`]);
-    } finally {
-      context.db.close();
-    }
+    const originalId = recentPostId();
+    await notify({
+      pipeline,
+      receiverId,
+      uri: `https://x.com/example/status/${originalId}`,
+      title: "サンプル",
+    });
+    // 両軸が同じ取得を共有するので、失敗しても 2 回目は走らない。
+    expect(lookups).toBe(1);
+    // 種別は通常投稿か引用のどちらかとみなして送り、メディアは判定不能なので送らない。
+    expect(sender.sent).toEqual([`all-no-quotes:https://x.com/example/status/${originalId}`]);
   });
 
   test("投稿は取れたがメディアが読めないとき、確定した種別は候補へ戻さない", async () => {
-    const context = createTestContext();
-    try {
-      const receiverId = addReceiver(context);
-      const target = addTarget(context, { handle: "example", displayName: "サンプル" });
-      // 引用だけを許す経路。種別を候補 (通常投稿か引用) へ戻す誤実装でもここへは届くので、
-      // 通常投稿だけを許す経路を並べて、そちらへ漏れないことで種別の確定を見る。
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "quotes-only",
-        kinds: { posts: false, reposts: false, replies: false },
-      });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "posts-only",
-        kinds: { quotes: false, reposts: false, replies: false },
-      });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo-quotes-only",
-        kinds: { posts: false, reposts: false, replies: false },
-        mediaFilter: "photo",
-      });
-      const sender = createRecordingSender();
-      const pipeline = new WebPushPipeline({
-        notifications: context.notifications,
-        targets: context.targets,
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
-        // 取得は成立している。読めなかったのはメディアだけ。
-        classifyPost: async () => ({ kinds: ["quotes"], mediaTypes: null, authorUserId: null }),
-      });
+    using context = createTestContext();
+    const receiverId = addReceiver(context);
+    const target = addTarget(context, { handle: "example", displayName: "サンプル" });
+    // 引用だけを許す経路。種別を候補 (通常投稿か引用) へ戻す誤実装でもここへは届くので、
+    // 通常投稿だけを許す経路を並べて、そちらへ漏れないことで種別の確定を見る。
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "quotes-only",
+      kinds: { posts: false, reposts: false, replies: false },
+    });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "posts-only",
+      kinds: { quotes: false, reposts: false, replies: false },
+    });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo-quotes-only",
+      kinds: { posts: false, reposts: false, replies: false },
+      mediaFilter: "photo",
+    });
+    const sender = createRecordingSender();
+    const pipeline = new WebPushPipeline({
+      notifications: context.notifications,
+      targets: context.targets,
+      delivery: new DeliveryService(context.routes, context.deliveries, sender),
+      // 取得は成立している。読めなかったのはメディアだけ。
+      classifyPost: async () => ({ kinds: ["quotes"], mediaTypes: null, authorUserId: null }),
+    });
 
-      const originalId = recentPostId();
-      await notify({
-        pipeline,
-        receiverId,
-        uri: `https://x.com/example/status/${originalId}`,
-        title: "サンプル",
-      });
+    const originalId = recentPostId();
+    await notify({
+      pipeline,
+      receiverId,
+      uri: `https://x.com/example/status/${originalId}`,
+      title: "サンプル",
+    });
 
-      // 引用として扱われるので通常投稿だけの経路へは行かず、メディアが不明なので画像付きのみの経路にも行かない。
-      expect(sender.sent).toEqual([`quotes-only:https://x.com/example/status/${originalId}`]);
-    } finally {
-      context.db.close();
-    }
+    // 引用として扱われるので通常投稿だけの経路へは行かず、メディアが不明なので画像付きのみの経路にも行かない。
+    expect(sender.sent).toEqual([`quotes-only:https://x.com/example/status/${originalId}`]);
   });
 });
 
@@ -890,110 +831,102 @@ function observedPost(mediaTypesJson: string | null): NewObservationPost {
 
 describe("内部 GraphQL 経路のメディア判定", () => {
   test("判定できなかった投稿は、後の観測で判定できれば送られ、その次は重複排除される", async () => {
-    const context = createTestContext();
-    try {
-      addReceiver(context);
-      const target = addTarget(context, { handle: "example" });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo",
-        mediaFilter: "photo",
-      });
-      setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
-      const sender = createRecordingSender();
-      const delivery = new DeliveryService(context.routes, context.deliveries, sender);
+    using context = createTestContext();
+    addReceiver(context);
+    const target = addTarget(context, { handle: "example" });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo",
+      mediaFilter: "photo",
+    });
+    setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
+    const sender = createRecordingSender();
+    const delivery = new DeliveryService(context.routes, context.deliveries, sender);
 
-      const deliverObserved = async (
-        mediaTypesJson: string | null,
-        fetchedAt: string,
-      ): Promise<{ queued: number; filtered: number; skipped: number }> => {
-        const stored = context.observations.recordObservation(observation(fetchedAt), [
-          observedPost(mediaTypesJson),
-        ]);
-        return await deliverNewInternalPosts({
-          delivery,
-          target: { id: target, handle: "example" },
-          posts: stored.targetPosts,
-          attemptedAt: fetchedAt,
-        });
-      };
-
-      // 判定できなければキューに入れない。初出でない再観測でも判定材料は毎回渡るので、
-      // 次の観測で読めれば送られる。
-      expect(await deliverObserved(null, "2026-09-05T00:00:00.000Z")).toMatchObject({
-        queued: 0,
-        filtered: 1,
+    const deliverObserved = async (
+      mediaTypesJson: string | null,
+      fetchedAt: string,
+    ): Promise<{ queued: number; filtered: number; skipped: number }> => {
+      const stored = context.observations.recordObservation(observation(fetchedAt), [
+        observedPost(mediaTypesJson),
+      ]);
+      return await deliverNewInternalPosts({
+        delivery,
+        target: { id: target, handle: "example" },
+        posts: stored.targetPosts,
+        attemptedAt: fetchedAt,
       });
-      expect(sender.sent).toEqual([]);
+    };
 
-      expect(await deliverObserved('["photo"]', "2026-09-05T00:01:00.000Z")).toMatchObject({
-        queued: 1,
-        filtered: 0,
-      });
-      expect(sender.sent).toEqual(["photo:https://x.com/example/status/500"]);
+    // 判定できなければキューに入れない。初出でない再観測でも判定材料は毎回渡るので、
+    // 次の観測で読めれば送られる。
+    expect(await deliverObserved(null, "2026-09-05T00:00:00.000Z")).toMatchObject({
+      queued: 0,
+      filtered: 1,
+    });
+    expect(sender.sent).toEqual([]);
 
-      expect(await deliverObserved('["photo"]', "2026-09-05T00:02:00.000Z")).toMatchObject({
-        queued: 0,
-        skipped: 1,
-      });
-      expect(sender.sent).toEqual(["photo:https://x.com/example/status/500"]);
-    } finally {
-      context.db.close();
-    }
+    expect(await deliverObserved('["photo"]', "2026-09-05T00:01:00.000Z")).toMatchObject({
+      queued: 1,
+      filtered: 0,
+    });
+    expect(sender.sent).toEqual(["photo:https://x.com/example/status/500"]);
+
+    expect(await deliverObserved('["photo"]', "2026-09-05T00:02:00.000Z")).toMatchObject({
+      queued: 0,
+      skipped: 1,
+    });
+    expect(sender.sent).toEqual(["photo:https://x.com/example/status/500"]);
   });
 
   test("取得した投稿のメディア種別が観測行を経由して配信判定へ渡る", async () => {
-    const context = createTestContext();
-    try {
-      const receiverId = addReceiver(context);
-      const target = addTarget(context, { handle: "example", userId: "42" });
-      context.routes.add({
-        targetId: target,
-        guildId: "g",
-        channelId: "photo",
-        mediaFilter: "photo",
-      });
-      setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
-      const sender = createRecordingSender();
-      const controller = new AbortController();
-      const client = {
-        async fetchUserTweetsAndReplies(input: {
-          userId: string;
-          handle: string;
-        }): Promise<InternalTimelineFetchResult> {
-          controller.abort();
-          return timelineResult({
-            variables: { userId: input.userId },
-            regularPostIds: ["500", "501"],
-            unpinnedPostIds: ["500", "501"],
-            posts: [
-              timelinePost({ postId: "500", mediaTypes: ["photo"] }),
-              timelinePost({ postId: "501", mediaTypes: [] }),
-            ],
-          });
-        },
-      };
+    using context = createTestContext();
+    const receiverId = addReceiver(context);
+    const target = addTarget(context, { handle: "example", userId: "42" });
+    context.routes.add({
+      targetId: target,
+      guildId: "g",
+      channelId: "photo",
+      mediaFilter: "photo",
+    });
+    setRouteCreatedAt(context, target, "2026-09-04T00:00:00.000Z");
+    const sender = createRecordingSender();
+    const controller = new AbortController();
+    const client = {
+      async fetchUserTweetsAndReplies(input: {
+        userId: string;
+        handle: string;
+      }): Promise<InternalTimelineFetchResult> {
+        controller.abort();
+        return timelineResult({
+          variables: { userId: input.userId },
+          regularPostIds: ["500", "501"],
+          unpinnedPostIds: ["500", "501"],
+          posts: [
+            timelinePost({ postId: "500", mediaTypes: ["photo"] }),
+            timelinePost({ postId: "501", mediaTypes: [] }),
+          ],
+        });
+      },
+    };
 
-      await new InternalPollCollector({
-        receiverId,
-        receiverLabel: "receiver-a",
-        client,
-        targets: context.targets,
-        observations: context.observations,
-        backlog: context.backlog,
-        delivery: new DeliveryService(context.routes, context.deliveries, sender),
-        selectTargets: (targets) => targets,
-      }).run(controller.signal);
+    await new InternalPollCollector({
+      receiverId,
+      receiverLabel: "receiver-a",
+      client,
+      targets: context.targets,
+      observations: context.observations,
+      backlog: context.backlog,
+      delivery: new DeliveryService(context.routes, context.deliveries, sender),
+      selectTargets: (targets) => targets,
+    }).run(controller.signal);
 
-      expect(sender.sent).toEqual(["photo:https://x.com/example/status/500"]);
-      expect(
-        context.observations
-          .listPostsForObservation(1)
-          .map((post) => (post as { mediaTypesJson?: string | null }).mediaTypesJson ?? null),
-      ).toEqual(['["photo"]', "[]"]);
-    } finally {
-      context.db.close();
-    }
+    expect(sender.sent).toEqual(["photo:https://x.com/example/status/500"]);
+    expect(
+      context.observations
+        .listPostsForObservation(1)
+        .map((post) => (post as { mediaTypesJson?: string | null }).mediaTypesJson ?? null),
+    ).toEqual(['["photo"]', "[]"]);
   });
 });

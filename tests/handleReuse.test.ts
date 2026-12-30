@@ -490,32 +490,28 @@ async function withService(
     failWith: (error: Error) => void;
   }) => Promise<void>,
 ): Promise<void> {
-  const context = createTestContext();
-  try {
-    addReceiver(context, "a");
-    const requests: Array<{ handle: string; expectedUserId: string | undefined }> = [];
-    let failure: Error | null = null;
-    const supervisor = {
-      async configureTarget(
-        _receiver: ReceiverRecord,
-        handle: string,
-        options: { expectedUserId?: string } = {},
-      ): Promise<NewTarget> {
-        requests.push({ handle, expectedUserId: options.expectedUserId });
-        if (failure !== null) throw failure;
-        return options.expectedUserId === FORMER.userId ? FORMER : CURRENT;
-      },
-      requestReconcile: () => undefined,
-    };
-    const { receivers, targets, routes, guildSettings } = context;
-    const service = new WatchService(receivers, targets, routes, supervisor, guildSettings);
-    const failWith = (error: Error): void => {
-      failure = error;
-    };
-    await run({ context, service, requests, failWith });
-  } finally {
-    context.db.close();
-  }
+  using context = createTestContext();
+  addReceiver(context, "a");
+  const requests: Array<{ handle: string; expectedUserId: string | undefined }> = [];
+  let failure: Error | null = null;
+  const supervisor = {
+    async configureTarget(
+      _receiver: ReceiverRecord,
+      handle: string,
+      options: { expectedUserId?: string } = {},
+    ): Promise<NewTarget> {
+      requests.push({ handle, expectedUserId: options.expectedUserId });
+      if (failure !== null) throw failure;
+      return options.expectedUserId === FORMER.userId ? FORMER : CURRENT;
+    },
+    requestReconcile: () => undefined,
+  };
+  const { receivers, targets, routes, guildSettings } = context;
+  const service = new WatchService(receivers, targets, routes, supervisor, guildSettings);
+  const failWith = (error: Error): void => {
+    failure = error;
+  };
+  await run({ context, service, requests, failWith });
 }
 
 async function configure(

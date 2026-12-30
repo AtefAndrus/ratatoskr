@@ -11,42 +11,38 @@ import { logger } from "../src/utils/logger";
 import { createTestContext } from "./helpers/database";
 
 test("稼働記録の開始、最終確認、停止を保存し、id で続きが読める", () => {
-  const context = createTestContext();
-  try {
-    const runs = context.processRuns;
-    const startedAt = new Date("2026-09-03T00:00:00.000Z");
-    const lastSeenAt = new Date("2026-09-03T00:01:00.000Z");
-    const stoppedAt = new Date("2026-09-03T00:01:02.000Z");
-    const first = runs.start("1.0.0", startedAt);
-    expect(runs.listRecent(1)).toEqual([
-      {
-        id: first,
-        version: "1.0.0",
-        startedAt: startedAt.toISOString(),
-        lastSeenAt: startedAt.toISOString(),
-        stoppedAt: null,
-        stopReason: null,
-      },
-    ]);
-    const second = runs.start("1.1.0", stoppedAt);
-    runs.heartbeat(first, lastSeenAt);
-    runs.stop(first, "SIGTERM", stoppedAt);
-    expect(runs.listRecent(1)).toMatchObject([
-      { id: second, lastSeenAt: stoppedAt.toISOString(), stoppedAt: null },
-    ]);
-    expect(runs.listRecent(1, second)).toEqual([
-      {
-        id: first,
-        version: "1.0.0",
-        startedAt: startedAt.toISOString(),
-        lastSeenAt: lastSeenAt.toISOString(),
-        stoppedAt: stoppedAt.toISOString(),
-        stopReason: "SIGTERM",
-      },
-    ]);
-  } finally {
-    context.db.close();
-  }
+  using context = createTestContext();
+  const runs = context.processRuns;
+  const startedAt = new Date("2026-09-03T00:00:00.000Z");
+  const lastSeenAt = new Date("2026-09-03T00:01:00.000Z");
+  const stoppedAt = new Date("2026-09-03T00:01:02.000Z");
+  const first = runs.start("1.0.0", startedAt);
+  expect(runs.listRecent(1)).toEqual([
+    {
+      id: first,
+      version: "1.0.0",
+      startedAt: startedAt.toISOString(),
+      lastSeenAt: startedAt.toISOString(),
+      stoppedAt: null,
+      stopReason: null,
+    },
+  ]);
+  const second = runs.start("1.1.0", stoppedAt);
+  runs.heartbeat(first, lastSeenAt);
+  runs.stop(first, "SIGTERM", stoppedAt);
+  expect(runs.listRecent(1)).toMatchObject([
+    { id: second, lastSeenAt: stoppedAt.toISOString(), stoppedAt: null },
+  ]);
+  expect(runs.listRecent(1, second)).toEqual([
+    {
+      id: first,
+      version: "1.0.0",
+      startedAt: startedAt.toISOString(),
+      lastSeenAt: lastSeenAt.toISOString(),
+      stoppedAt: stoppedAt.toISOString(),
+      stopReason: "SIGTERM",
+    },
+  ]);
 });
 
 test("稼働記録の開始に失敗しても例外を返さず更新と停止を設定しない", () => {
