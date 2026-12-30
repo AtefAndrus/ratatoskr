@@ -36,6 +36,17 @@ export function loadEnvFile(): void {
   }
 }
 
+export function databasePathFrom(value: string | undefined): string {
+  if (value === undefined) return "data/ratatoskr.db";
+  // bun:sqlite はファイル名の前後の空白を削り、残りが空なら再起動で消える一時の DB を開く。
+  // 空の値を既定値に読み替えないのは、設定の誤りが空の DB として見えるためである。
+  const path = value.trim();
+  if (path === "") {
+    throw new Error("DATABASE_PATH が空です。既定の場所を使うときは、変数を削除してください。");
+  }
+  return path;
+}
+
 const booleanString = z
   .string()
   .transform((value) => value.trim().toLowerCase())
@@ -46,7 +57,7 @@ const configSchema = z.object({
   discordToken: z.string().min(1),
   discordApplicationId: z.string().min(1),
   nodeEnv: z.enum(["development", "production"]).default("development"),
-  databasePath: z.string().min(1).default("data/ratatoskr.db"),
+  databasePath: z.string(),
   healthPort: z.coerce.number().int().min(1).max(65535).default(3000),
   adminApiSecret: z.string().min(1).optional(),
   adminAlertChannelId: z.string().min(1).optional(),
@@ -64,7 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     discordToken: env.DISCORD_TOKEN,
     discordApplicationId: env.DISCORD_APPLICATION_ID,
     nodeEnv: env.NODE_ENV ?? "development",
-    databasePath: env.DATABASE_PATH,
+    databasePath: databasePathFrom(env.DATABASE_PATH),
     healthPort: env.HEALTH_PORT,
     adminApiSecret: env.ADMIN_API_SECRET || undefined,
     adminAlertChannelId: env.ADMIN_ALERT_CHANNEL_ID || undefined,

@@ -137,7 +137,7 @@ bun dev
 | `DISCORD_TOKEN` | Yes | | Discord Bot Token |
 | `DISCORD_APPLICATION_ID` | Yes | | Discord Application ID |
 | `NODE_ENV` | No | `development` | 動作モード。Docker イメージでは `production` |
-| `DATABASE_PATH` | No | `data/ratatoskr.db` | SQLite パス。Docker イメージでは `/app/data/ratatoskr.db` |
+| `DATABASE_PATH` | No | `data/ratatoskr.db` | SQLite パス。空か空白だけの値では、Bot の起動も DB を開く CLI のコマンドも失敗する。Docker イメージでは `/app/data/ratatoskr.db` |
 | `HEALTH_PORT` | No | `3000` | `/health` と `/admin/*` の HTTP ポート |
 | `ADMIN_API_SECRET` | No | | 管理 API の HMAC 共通シークレット。未設定なら `/admin/*` は 503 |
 | `ADMIN_ALERT_CHANNEL_ID` | No | | 受信アカウントの認証切れを知らせる Discord チャンネル ID。未設定なら通知しない |
