@@ -1,9 +1,19 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { loadConfig } from "../src/config";
+import { openDatabase } from "../src/db";
 
 const cli = join(import.meta.dir, "../src/cli.ts");
 const config = join(import.meta.dir, "../src/config/index.ts");
@@ -25,6 +35,34 @@ function runCli(directory: string, databasePath: string, command: string) {
     env: { DATABASE_PATH: databasePath },
   });
 }
+
+test("新規 DB と再起動時の DB は WAL と共有メモリも所有者だけが読める", () => {
+  withDirectory((directory) => {
+    const path = join(directory, "data", "bot.db");
+    const files = [path, path + "-wal", path + "-shm"];
+    using db = openDatabase(path);
+    db.exec("CREATE TABLE sample (id INTEGER)");
+    expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+    expect(files.map((file) => statSync(file).mode & 0o777)).toEqual([0o600, 0o600, 0o600]);
+    for (const file of files) chmodSync(file, 0o664);
+    using reopened = openDatabase(path);
+    reopened.exec("INSERT INTO sample VALUES (1)");
+    expect(files.map((file) => statSync(file).mode & 0o777)).toEqual([0o600, 0o600, 0o600]);
+  });
+});
+
+test("作成前の DB を指すリンクでも実体と同じ場所の補助ファイルを保護する", () => {
+  withDirectory((directory) => {
+    const path = join(directory, "target.db");
+    const link = join(directory, "link.db");
+    symlinkSync("target.db", link);
+    using db = openDatabase(link);
+    db.exec("CREATE TABLE sample (id INTEGER)");
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(statSync(path + "-wal").mode & 0o777).toBe(0o600);
+    expect(statSync(path + "-shm").mode & 0o777).toBe(0o600);
+  });
+});
 
 test.each([".env.local", ".env"])("空の DATABASE_PATH を %s で上書きしない", (file) => {
   withDirectory((directory) => {

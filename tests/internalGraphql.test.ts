@@ -316,6 +316,28 @@ describe("X 内部 GraphQL", () => {
     }
     expect(recoverTransactionVerification("AA")).toBeNull();
   });
+  test.each(["", "../other", "a/b", "a?x", "a#b", "%2F", "a\n"])(
+    "不正な query ID %j は取得失敗として扱う",
+    async (invalid) => {
+      let queryId: string = invalid;
+      const fetchImplementation = (async (input: string | URL | Request) =>
+        String(input).endsWith("API.json")
+          ? Response.json({
+              graphql: {
+                UserTweetsAndReplies: { queryId: "abc_1-Z", features: {} },
+                TweetResultByRestId: { queryId, features: {} },
+              },
+            })
+          : Response.json([{ verification: "AQID", animationKey: "key" }])) as typeof fetch;
+      const provider = new InternalGraphqlConfigurationProvider(() => {}, 0, fetchImplementation);
+      await expect(provider.get()).rejects.toThrow("TweetResultByRestIdのAPI文書形式が不正です");
+      queryId = "valid_1-Z";
+      const valid = await provider.get();
+      queryId = invalid;
+      expect(await provider.get()).toBe(valid);
+    },
+  );
+
   test("設定は TTL 内で再取得せず、失敗時は前回値を使う", async () => {
     let calls = 0;
     let fail = false;
@@ -596,6 +618,7 @@ describe("X 内部 GraphQL", () => {
 
   test("Bottomカーソルを要求へ渡し、429とHTTP 200のエラー本文を成功扱いしない", async () => {
     const requested: URL[] = [];
+    let redirect: RequestRedirect | undefined;
     let response = new Response("rate limited", { status: 429 });
     const client = new XInternalGraphqlClient(
       { authToken: "a", csrfToken: "c", bearerToken: "b" },
@@ -606,7 +629,8 @@ describe("X 内部 GraphQL", () => {
         },
         pairs: [{ verification: "AQID", animationKey: "k" }],
       },
-      (async (input: string | URL | Request) => {
+      (async (input: string | URL | Request, init?: RequestInit) => {
+        redirect = init?.redirect;
         requested.push(new URL(String(input)));
         return response;
       }) as typeof fetch,
@@ -617,6 +641,7 @@ describe("X 内部 GraphQL", () => {
       "cursor-1",
     );
     expect(limited.error).toContain("HTTP 429");
+    expect(redirect).toBe("error");
     expect(JSON.parse(requested[0]!.searchParams.get("variables")!)).toMatchObject({
       cursor: "cursor-1",
     });

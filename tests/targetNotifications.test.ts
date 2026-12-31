@@ -16,6 +16,7 @@ describe("configureTargetNotifications", () => {
     const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
+      expect(init?.redirect).toBe("error");
       requests.push({ url, method, body: init?.body?.toString() ?? null });
       if (url.includes("UserByScreenName")) {
         lookupCount += 1;

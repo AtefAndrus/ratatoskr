@@ -20,6 +20,7 @@ export async function registerXPushSubscription(
 ): Promise<XPushRegistrationResult> {
   const requestedAt = new Date().toISOString();
   const response = await fetchImplementation(PUSH_REGISTRATION_URL, {
+    redirect: "error",
     method: "POST",
     signal: requestSignal(signal),
     headers: { ...xSessionHeaders(credentials), "Content-Type": "application/json" },

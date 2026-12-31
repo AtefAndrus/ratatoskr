@@ -20,6 +20,7 @@ describe("X Web Push登録", () => {
     expect(result.status).toBe(200);
     expect(captured).not.toBeNull();
     const request = captured as unknown as Request;
+    expect(request.redirect).toBe("error");
     expect(request.url).toBe("https://x.com/i/api/1.1/notifications/settings/login.json");
     expect(request.headers.get("authorization")).toBe("Bearer web-bearer");
     expect(request.headers.get("cookie")).toBe("auth_token=auth-value; ct0=csrf-value");

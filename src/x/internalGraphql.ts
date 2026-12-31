@@ -238,6 +238,7 @@ export class XInternalGraphqlClient {
       transactionId = await generateClientTransactionId("GET", url.pathname, pair);
       input.signal?.throwIfAborted();
       const response = await this.fetchImplementation(url, {
+        redirect: "error",
         headers: {
           ...xSessionHeaders(this.credentials),
           Accept: "application/json",
