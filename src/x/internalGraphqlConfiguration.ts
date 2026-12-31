@@ -137,7 +137,11 @@ function readOperation(document: unknown, name: OperationName): InternalGraphqlO
     throw new Error(`${name}がAPI文書にありません`);
   }
   const operation = document.graphql[name];
-  if (typeof operation.queryId !== "string" || !isObject(operation.features)) {
+  if (
+    typeof operation.queryId !== "string" ||
+    !/^[A-Za-z0-9_-]+$/.test(operation.queryId) ||
+    !isObject(operation.features)
+  ) {
     throw new Error(`${name}のAPI文書形式が不正です`);
   }
   const entries = Object.entries(operation.features);

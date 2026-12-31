@@ -230,6 +230,7 @@ async function request(
   };
   try {
     const response = await fetchImplementation(url, {
+      redirect: "error",
       method,
       signal: requestSignal(signal),
       headers: {
