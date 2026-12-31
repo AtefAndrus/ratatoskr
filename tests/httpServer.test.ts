@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
-import type { Client } from "discord.js";
+import { Collection, Status, type Client } from "discord.js";
 
 import { startHttpServer } from "../src/http/server";
 
-const discord = { ready: true, ping: 42 };
+const discord = { ready: true, ping: 42, status: Status.Ready };
 let server: ReturnType<typeof startHttpServer>;
 
 beforeEach(() => {
-  Object.assign(discord, { ready: true, ping: 42 });
+  Object.assign(discord, { ready: true, ping: 42, status: Status.Ready });
   // 本番の待ち受けはすべてのインターフェースに開くので、テストの間だけ localhost に閉じる
   const serve = Bun.serve;
   const serveSpy = spyOn(Bun, "serve").mockImplementation(((
@@ -19,6 +19,7 @@ beforeEach(() => {
       client: {
         isReady: () => discord.ready,
         ws: {
+          shards: new Collection([[0, discord]]),
           get ping() {
             return discord.ping;
           },
@@ -49,6 +50,22 @@ afterEach(async () => {
 const get = async (path: string): Promise<Response> => await fetch(new URL(path, server.url));
 
 describe("HTTP サーバー", () => {
+  test("初回接続後も切断と再接続を /health に反映する", async () => {
+    for (const [status, expected] of [
+      [Status.Connecting, 503],
+      [Status.Resuming, 503],
+      [Status.Disconnected, 503],
+      [Status.Ready, 200],
+    ] as const) {
+      discord.status = status;
+      const response = await get("/health");
+      expect(response.status).toBe(expected);
+      expect(await response.json()).toMatchObject({
+        discord: { connected: expected === 200 },
+      });
+    }
+  });
+
   test("/health は、受信の状態によらず、Discord につながっている間だけ 200 を返す", async () => {
     const healthy = await get("/health");
     expect(healthy.status).toBe(200);

@@ -53,8 +53,12 @@ docker run -d --name ratatoskr --restart unless-stopped --stop-timeout 30 \
 - `/app/data` にマウントする PersistentVolumeClaim。定義を消してもデータが消えないようにする。StatefulSet の `volumeClaimTemplates` で作るなら `persistentVolumeClaimRetentionPolicy` の `whenDeleted` と `whenScaled` を `Retain` にし、PVC を別の manifest で置くなら GitOps の prune の対象から外す。どちらでも、PVC が消えたときに中身が消えないよう、PersistentVolume の `persistentVolumeReclaimPolicy` を `Retain` にする。StorageClass の `reclaimPolicy` が効くのは新しく作られる PV だけなので、既にある PV はその PV の値を確認して変える。`fsGroup` で所有者を変えられないボリューム (`hostPath` など) では、UID 1000 が書き込めるようにマウント元の所有者を合わせる。SQLite は WAL を使うので、NFS のようなネットワークのファイルシステムではなく、ノードのローカルのディスクかブロックストレージを使う。
 - Pod の `securityContext` で `runAsUser: 1000`、`runAsGroup: 1000`、`fsGroup: 1000`。
 - 環境変数を入れた Secret を `envFrom` で読む。
-- `/health` の readinessProbe。HTTP サーバーは起動時のマイグレーションの後に起動するので、マイグレーションの長いリリースでは起動から応答まで時間がかかる。livenessProbe や startupProbe を置くなら、その間に再起動させない猶予を持たせる。
+- `/health` の readinessProbe。
+  Discord への再接続中も 503 を返す。
+  再接続の途中でコンテナが再起動するのを防ぐため、livenessProbe には `/health` を使わない。
+  起動時はマイグレーションが終わってから HTTP サーバーが起動するので、startupProbe を置くならその間に再起動させない猶予を持たせる。
 - 管理 API を運用者に届ける Service と、必要なら運用者だけが届く経路の Ingress。
+  readinessProbe が失敗して Pod が Service の転送先から外れると、その Pod の管理 API にも Service 経由ではアクセスできなくなる。
 
 ## 2. 永続ボリュームと環境変数
 
