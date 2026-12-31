@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## [0.10.5] - 2026-12-31
+
+
+### Fixed
+
+- 空の DATABASE_PATH を Bot と CLI の両方で拒否する (#171)
+- Discord の送信停止と接続判定、空の DB パスを直す (#172)
+- DB の読み取り権限と X への認証付き要求の宛先を制限する (#173)
+
+
 ## [0.10.4] - 2026-12-30
 
 
@@ -501,6 +511,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - AGENTS.md をコードから読み取れない判断と注意点に絞る (#1)
+[0.10.5]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/AtefAndrus/ratatoskr/compare/v0.10.1...v0.10.2
