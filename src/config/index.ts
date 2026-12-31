@@ -26,7 +26,7 @@ export function loadEnvFile(): void {
         ) {
           value = value.slice(1, -1);
         }
-        if (!process.env[key]) {
+        if (key === "DATABASE_PATH" ? process.env[key] === undefined : !process.env[key]) {
           process.env[key] = value;
         }
       }

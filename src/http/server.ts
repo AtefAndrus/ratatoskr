@@ -1,4 +1,4 @@
-import type { Client } from "discord.js";
+import { Status, type Client } from "discord.js";
 
 import packageJson from "../../package.json";
 import type { ReceiverStatus } from "../services/receiverSupervisor";
@@ -38,7 +38,11 @@ export function startHttpServer(options: HttpServerOptions): ReturnType<typeof B
     async fetch(req, server) {
       const url = new URL(req.url);
       if (url.pathname === "/health") {
-        const connected = options.client.isReady();
+        const { client } = options;
+        const connected =
+          client.isReady() &&
+          client.ws.shards.size > 0 &&
+          client.ws.shards.every((shard) => shard.status === Status.Ready);
         const ping = options.client.ws.ping;
         const body: HealthStatus = {
           status: connected ? "ok" : "unhealthy",
