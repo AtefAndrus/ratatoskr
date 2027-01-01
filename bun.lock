@@ -9,7 +9,7 @@
         "zod": "4.6.7",
       },
       "devDependencies": {
-        "@mizchi/mutator": "0.5.14",
+        "@mizchi/mutator": "0.5.15",
         "bun-types": "1.5.0",
         "lefthook": "2.3.3",
         "markdownlint-cli2": "0.25.0",
@@ -39,21 +39,21 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "https://npm.flatt.tech/@jridgewell/trace-mapping/-/trace-mapping-0.3.31.tgz", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@mizchi/mutator": ["@mizchi/mutator@0.5.14", "https://npm.flatt.tech/@mizchi/mutator/-/mutator-0.5.14.tgz", { "dependencies": { "@mizchi/mutator-bun": "0.5.14", "@mizchi/mutator-core": "0.5.14", "@mizchi/mutator-jest": "0.5.14", "@mizchi/mutator-playwright": "0.5.14", "@mizchi/mutator-typecheck": "0.5.14", "@mizchi/mutator-vitest": "0.5.14", "@mizchi/test-impact": "0.5.14", "chokidar": "6.0.0", "get-tsconfig": "4.14.3" }, "bin": { "mutator": "dist/cli.js" } }, "sha512-uMjlnxsrzZpEaaxGueDpeL8CeKfpcXhDnOqsEYKCa3BKCRJzhE9xzQRQR/dyVqJxDaQ5Q8UCOS39wArwFOj7fA=="],
+    "@mizchi/mutator": ["@mizchi/mutator@0.5.15", "https://npm.flatt.tech/@mizchi/mutator/-/mutator-0.5.15.tgz", { "dependencies": { "@mizchi/mutator-bun": "0.5.15", "@mizchi/mutator-core": "0.5.15", "@mizchi/mutator-jest": "0.5.15", "@mizchi/mutator-playwright": "0.5.15", "@mizchi/mutator-typecheck": "0.5.15", "@mizchi/mutator-vitest": "0.5.15", "@mizchi/test-impact": "0.5.15", "chokidar": "6.0.0", "get-tsconfig": "4.14.3" }, "bin": { "mutator": "dist/cli.js" } }, "sha512-QKFdjafw8n20dDCvuyvnSlxGLKuzjQtFWEG0qg9kCA/e9/Oskkemgf3p/AugVaJf7kLrPIkC1UZtV389xXgEVA=="],
 
-    "@mizchi/mutator-bun": ["@mizchi/mutator-bun@0.5.14", "https://npm.flatt.tech/@mizchi/mutator-bun/-/mutator-bun-0.5.14.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.14" } }, "sha512-ipedWTUtYg/9vvB6eIz3Znk/KOMstEVruL7l3eEm9URIl3oDmh2XMDfWr9vAN0YSyR123lU2Rzke2rbWgXm2Pw=="],
+    "@mizchi/mutator-bun": ["@mizchi/mutator-bun@0.5.15", "https://npm.flatt.tech/@mizchi/mutator-bun/-/mutator-bun-0.5.15.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.15" } }, "sha512-16orlcjxashvmJqpgaySRoSPVhGyiUBvvE0ynPCKvSMF72ScDc021e8WFUHrWZ21z+MWyCLVrZY4GWJu2vlt+Q=="],
 
-    "@mizchi/mutator-core": ["@mizchi/mutator-core@0.5.14", "https://npm.flatt.tech/@mizchi/mutator-core/-/mutator-core-0.5.14.tgz", { "dependencies": { "@mizchi/test-impact": "0.5.14", "magic-string": "^1.4.5", "oxc-parser": "0.159.0" } }, "sha512-a2q/D7RjE98boh4AUM/ZAuuVmHLHa/yCJ2l1qOmJ8FwjiKFXyItDgl8hzWWjgBhjB3qO+qJqb71wjtES42azOg=="],
+    "@mizchi/mutator-core": ["@mizchi/mutator-core@0.5.15", "https://npm.flatt.tech/@mizchi/mutator-core/-/mutator-core-0.5.15.tgz", { "dependencies": { "@mizchi/test-impact": "0.5.15", "magic-string": "^1.4.5", "oxc-parser": "0.159.0" } }, "sha512-9kYk0EBANIBE+OGccY8FXRsiGtX1cXdNSTzYlDz4igRL9tNWveyChIci93JKC/7SvMyFK+SXP3HKJ/D6dC9DeQ=="],
 
-    "@mizchi/mutator-jest": ["@mizchi/mutator-jest@0.5.14", "https://npm.flatt.tech/@mizchi/mutator-jest/-/mutator-jest-0.5.14.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.14" }, "peerDependencies": { "jest": ">=30.0.0" }, "optionalPeers": ["jest"] }, "sha512-BTxuBXAPokGe65/AIXkX0smsXVA97ZbuDGURNfXz/hQKw/cJxAo4PJOLqOvib3fG/OlkUJRw3eFeYCDdUNgL6w=="],
+    "@mizchi/mutator-jest": ["@mizchi/mutator-jest@0.5.15", "https://npm.flatt.tech/@mizchi/mutator-jest/-/mutator-jest-0.5.15.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.15" }, "peerDependencies": { "jest": ">=30.0.0" }, "optionalPeers": ["jest"] }, "sha512-Iv63WRmBM96TomNyIEm8xZr6GDsWOJ4p+9hC4EydWsBc510eSyiejbtWPovwBR2fvkKOFGMWRol1O4XeM0Z/LA=="],
 
-    "@mizchi/mutator-playwright": ["@mizchi/mutator-playwright@0.5.14", "https://npm.flatt.tech/@mizchi/mutator-playwright/-/mutator-playwright-0.5.14.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.14", "@mizchi/test-impact": "0.5.14" }, "peerDependencies": { "@playwright/test": ">=1.50.0", "vite": ">=6.0.0" }, "optionalPeers": ["@playwright/test", "vite"] }, "sha512-0aEAcFdZXbxVajM+AriEOR9l5PIrKKEX+rI7Vka2cNZQUBOnrE+GD3WAGfGdvphLOJEsABYqdIFl2vKhtNCoVA=="],
+    "@mizchi/mutator-playwright": ["@mizchi/mutator-playwright@0.5.15", "https://npm.flatt.tech/@mizchi/mutator-playwright/-/mutator-playwright-0.5.15.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.15", "@mizchi/test-impact": "0.5.15" }, "peerDependencies": { "@playwright/test": ">=1.50.0", "vite": ">=6.0.0" }, "optionalPeers": ["@playwright/test", "vite"] }, "sha512-qfpFmH7Y5DxpfvyhtETnKOnwU/Xx8eQVxfFQLcLJA6rUGAxGzcjBaGesp+nAOXmTnYD4mlg/x3o+Xhse9dLb6w=="],
 
-    "@mizchi/mutator-typecheck": ["@mizchi/mutator-typecheck@0.5.14", "https://npm.flatt.tech/@mizchi/mutator-typecheck/-/mutator-typecheck-0.5.14.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.14" } }, "sha512-FKqUHS+eq5MkaWm9bvv5xYeWKphyVMM00pmIREU4lQowXwGAmb0rZPuF2kxPTGUJntirkXAaPw551JmGZmuUZg=="],
+    "@mizchi/mutator-typecheck": ["@mizchi/mutator-typecheck@0.5.15", "https://npm.flatt.tech/@mizchi/mutator-typecheck/-/mutator-typecheck-0.5.15.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.15" } }, "sha512-ooTBFSFZWYm7sobUDYgHcYe83lZXVgfyVhHW5+Fyd5g+WidJ9xg5/nFivrDTyF5YmphsoHi91yNTX1JAdJToZg=="],
 
-    "@mizchi/mutator-vitest": ["@mizchi/mutator-vitest@0.5.14", "https://npm.flatt.tech/@mizchi/mutator-vitest/-/mutator-vitest-0.5.14.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.14" }, "peerDependencies": { "vitest": "^4.0.18 || ^5.0.0" }, "optionalPeers": ["vitest"] }, "sha512-O+KPm4ARq+ZWlm6RL6Oi6SXjJNxVr9P3hqGH4NjicB5uzaLY68BbcrYsGyAIa1R3Ug5OMmz2Oqk5SKrjlcsJFA=="],
+    "@mizchi/mutator-vitest": ["@mizchi/mutator-vitest@0.5.15", "https://npm.flatt.tech/@mizchi/mutator-vitest/-/mutator-vitest-0.5.15.tgz", { "dependencies": { "@mizchi/mutator-core": "0.5.15" }, "peerDependencies": { "vitest": "^4.0.18 || ^5.0.0" }, "optionalPeers": ["vitest"] }, "sha512-srectzkS9m6ZCSHK/byhopw/fLZLdE5RsiXRTT3ZLk5pK/AkWCAOnBa9SEIqwrmVQoAH0VGC43FEOVS0lzeK0g=="],
 
-    "@mizchi/test-impact": ["@mizchi/test-impact@0.5.14", "https://npm.flatt.tech/@mizchi/test-impact/-/test-impact-0.5.14.tgz", { "dependencies": { "@jridgewell/trace-mapping": "^0.3.31", "oxc-parser": "0.159.0", "typescript": "6.0.3" }, "peerDependencies": { "@playwright/test": ">=1.50.0" }, "optionalPeers": ["@playwright/test"], "bin": { "test-impact": "dist/cli.js" } }, "sha512-qV3QKV1kNUj9UX2+ypYj2tJ/TE7uWiTTCWoA1zpWZ9pZf8RO5ucGBQS3gd40HrG38hhg3hMl8afIcU140607lg=="],
+    "@mizchi/test-impact": ["@mizchi/test-impact@0.5.15", "https://npm.flatt.tech/@mizchi/test-impact/-/test-impact-0.5.15.tgz", { "dependencies": { "@jridgewell/trace-mapping": "^0.3.31", "oxc-parser": "0.159.0", "typescript": "6.0.3" }, "peerDependencies": { "@playwright/test": ">=1.50.0" }, "optionalPeers": ["@playwright/test"], "bin": { "test-impact": "dist/cli.js" } }, "sha512-trGFtZDWIpgfYwnYZg6aFZF4UmslWuaIGGMvhhgqX2zXJSFo/3IwyiJGF52wgHQmNBV7s7j4oNFfXIiiOVSoKg=="],
 
     "@nodelib/fs.scandir": ["@nodelib/fs.scandir@2.1.5", "https://npm.flatt.tech/@nodelib/fs.scandir/-/fs.scandir-2.1.5.tgz", { "dependencies": { "@nodelib/fs.stat": "2.0.5", "run-parallel": "^1.1.9" } }, "sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g=="],
 
