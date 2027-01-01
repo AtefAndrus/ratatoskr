@@ -42,9 +42,9 @@ jobs:
           if [ "$mise_v" != "$docker_v" ] || [ "$mise_v" != "$types_v" ]; then
             echo "::error::bun version drift (mise=$mise_v dockerfile=$docker_v bun-types=$types_v)"; exit 1
           fi
-      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
-          version: "2026.12.17"
+          version: "2026.12.21"
           install_args: bun
       - run: bun install --frozen-lockfile
       - run: bun run format:check
@@ -92,9 +92,9 @@ jobs:
         with:
           persist-credentials: false
       - if: matrix.check == 'Delivery' || contains(matrix.check, ' conform ')
-        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
-          version: "2026.12.17"
+          version: "2026.12.21"
           install_args: bun
       - run: bash scripts/model-check.sh ${{ matrix.check }}
 
